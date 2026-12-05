@@ -110,8 +110,8 @@ submitScore:
     parameters:
       - name: token
         in: header
-        required: true
-        description: クライアントが付けるトークン。bancho.py では値を検証しません。
+        required: false
+        description: クライアントが付けるトークン（Wine 等では省略されることがある）。bancho.py では値を検証しません。
         schema:
           type: string
     requestBody:

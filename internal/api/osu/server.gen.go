@@ -693,8 +693,8 @@ type SubmitScoreMultipartBody struct {
 
 // SubmitScoreParams defines parameters for SubmitScore.
 type SubmitScoreParams struct {
-	// Token クライアントが付けるトークン。bancho.py では値を検証しません。
-	Token string `json:"token"`
+	// Token クライアントが付けるトークン（Wine 等では省略されることがある）。bancho.py では値を検証しません。
+	Token *string `json:"token,omitempty"`
 }
 
 // DifficultyRatingJSONRequestBody defines body for DifficultyRating for application/json ContentType.
@@ -1662,7 +1662,7 @@ func (w *ServerInterfaceWrapper) SubmitScore(ctx *echo.Context) error {
 	var params SubmitScoreParams
 
 	headers := ctx.Request().Header
-	// ------------- Required header parameter "token" -------------
+	// ------------- Optional header parameter "token" -------------
 	if valueList, found := headers[http.CanonicalHeaderKey("token")]; found {
 		var Token string
 		n := len(valueList)
@@ -1670,14 +1670,12 @@ func (w *ServerInterfaceWrapper) SubmitScore(ctx *echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for token, got %d", n))
 		}
 
-		err = runtime.BindStyledParameterWithOptions("simple", "token", valueList[0], &Token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		err = runtime.BindStyledParameterWithOptions("simple", "token", valueList[0], &Token, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
 		if err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter token: %s", err))
 		}
 
-		params.Token = Token
-	} else {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Header parameter token is required, but not found"))
+		params.Token = &Token
 	}
 
 	// Invoke the callback with all the unmarshaled arguments
