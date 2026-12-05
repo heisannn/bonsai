@@ -29,11 +29,12 @@ const SessionTTL = 5 * time.Minute
 
 // Server implements osuapi.ServerInterface.
 type Server struct {
-	q      sqlc.Querier
-	cfg    config.Config
-	client *http.Client
-	logger *slog.Logger
-	now    func() time.Time
+	q        sqlc.Querier
+	cfg      config.Config
+	client   *http.Client
+	logger   *slog.Logger
+	now      func() time.Time
+	osuToken osuTokenCache
 }
 
 var _ osuapi.ServerInterface = (*Server)(nil)

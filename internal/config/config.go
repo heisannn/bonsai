@@ -23,6 +23,8 @@ type Config struct {
 
 	OfficialOsuURL      string // OFFICIAL_OSU_URL
 	OfficialBeatmapsURL string // OFFICIAL_BEATMAPS_URL
+	OsuAPIClientID      string // OSU_API_CLIENT_ID
+	OsuAPIClientSecret  string // OSU_API_CLIENT_SECRET
 	RedirectOsuURLs     bool   // REDIRECT_OSU_URLS
 
 	DisallowIngameRegistration bool // DISALLOW_INGAME_REGISTRATION
@@ -98,6 +100,8 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	str("MIRROR_DOWNLOAD_URL", &c.MirrorDownloadURL)
 	str("OFFICIAL_OSU_URL", &c.OfficialOsuURL)
 	str("OFFICIAL_BEATMAPS_URL", &c.OfficialBeatmapsURL)
+	str("OSU_API_CLIENT_ID", &c.OsuAPIClientID)
+	str("OSU_API_CLIENT_SECRET", &c.OsuAPIClientSecret)
 	boolean("REDIRECT_OSU_URLS", &c.RedirectOsuURLs)
 	boolean("DISALLOW_INGAME_REGISTRATION", &c.DisallowIngameRegistration)
 	for _, bg := range strings.Split(getenv("SEASONAL_BGS"), ",") {

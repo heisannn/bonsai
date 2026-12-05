@@ -57,6 +57,8 @@ services:
       DATA_DIR: /data
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-json}
+      OSU_API_CLIENT_ID: ${OSU_API_CLIENT_ID:-}
+      OSU_API_CLIENT_SECRET: ${OSU_API_CLIENT_SECRET:-}
     volumes:
       - bonsai_data:/data
 

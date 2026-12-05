@@ -1129,6 +1129,133 @@ func TestBeatmapMirrorCache(t *testing.T) {
 	expect(t, h.get("/web/osu-search-set.php?s=999&"+authQuery("cookiezi")), http.StatusOK, "")
 }
 
+func TestBeatmapOfficialAPICache(t *testing.T) {
+	md5A := strings.Repeat("a", 32)
+	md5B := strings.Repeat("8", 32)
+	md5C := strings.Repeat("7", 32)
+	md5D := strings.Repeat("6", 32)
+
+	var (
+		tokenCalls int
+		apiCalls   []string
+		mirrorHits int
+		activeTok  string
+		force401   bool
+		down       bool
+	)
+
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer mirror.Close()
+
+	official := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" {
+			if r.Method != http.MethodPost {
+				t.Errorf("oauth method = %s", r.Method)
+			}
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("parse oauth form: %v", err)
+			}
+			if r.FormValue("client_id") != "42" || r.FormValue("client_secret") != "top-secret" ||
+				r.FormValue("grant_type") != "client_credentials" || r.FormValue("scope") != "public" {
+				t.Errorf("unexpected oauth form: %v", r.Form)
+			}
+			tokenCalls++
+			activeTok = fmt.Sprintf("tok-%d", tokenCalls)
+			fmt.Fprintf(w, `{"token_type":"Bearer","expires_in":86400,"access_token":%q}`, activeTok)
+			return
+		}
+		if force401 {
+			force401 = false
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer "+activeTok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		apiCalls = append(apiCalls, r.URL.RequestURI())
+		if down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		switch r.URL.RequestURI() {
+		case "/api/v2/beatmaps/lookup?checksum=" + md5A:
+			// Official /beatmaps/lookup includes beatmapset metadata without sibling beatmaps.
+			fmt.Fprintf(w, `{"id":801,"beatmapset_id":800,"checksum":%q,"version":"Insane","mode_int":0,"status":"ranked",
+				"cs":4,"accuracy":8,"ar":9,"drain":6,"difficulty_rating":5.2,"bpm":175,"total_length":110,
+				"last_updated":"2021-02-03T04:05:06Z",
+				"beatmapset":{"id":800,"artist":"Artist","title":"Title","creator":"Mapper","status":"ranked","video":true,"last_updated":"2021-02-03T04:05:06Z"}}`, md5A)
+		case "/api/v2/beatmapsets/800":
+			fmt.Fprintf(w, `{"id":800,"artist":"Artist","title":"Title","creator":"Mapper","status":"ranked","video":true,
+				"last_updated":"2021-02-03T04:05:06Z","beatmaps":[
+				{"id":801,"beatmapset_id":800,"checksum":%q,"version":"Insane","mode_int":0,"status":"ranked","difficulty_rating":5.2},
+				{"id":802,"beatmapset_id":800,"checksum":%q,"version":"Hard","mode_int":0,"status":"ranked","difficulty_rating":3.8}]}`,
+				md5A, md5B)
+		case "/api/v2/beatmaps/lookup?id=901":
+			fmt.Fprintf(w, `{"id":901,"beatmapset_id":900,"checksum":%q,"version":"Extra","mode_int":0,"status":"loved",
+				"last_updated":"2022-01-01T00:00:00Z",
+				"beatmapset":{"id":900,"artist":"Art2","title":"Song2","creator":"Map2","status":"loved","video":false,"last_updated":"2022-01-01T00:00:00Z"}}`, md5C)
+		case "/api/v2/beatmapsets/900":
+			fmt.Fprintf(w, `{"id":900,"artist":"Art2","title":"Song2","creator":"Map2","status":"loved","video":false,
+				"last_updated":"2022-01-01T00:00:00Z","beatmaps":[
+				{"id":901,"beatmapset_id":900,"checksum":%q,"version":"Extra","mode_int":0,"status":"loved"}]}`, md5C)
+		case "/api/v2/beatmapsets/950":
+			fmt.Fprintf(w, `{"id":950,"artist":"Art3","title":"Song3","creator":"Map3","status":"approved","video":false,
+				"last_updated":"2023-03-04T05:06:07Z","beatmaps":[
+				{"id":951,"beatmapset_id":950,"checksum":%q,"version":"Normal","mode_int":0,"status":"approved"}]}`, md5D)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer official.Close()
+
+	h := newHarness(t, func(c *config.Config) {
+		c.OfficialOsuURL = official.URL
+		c.OsuAPIClientID = "42"
+		c.OsuAPIClientSecret = "top-secret"
+		c.MirrorBeatmapURL = mirror.URL + "/api/v2"
+	})
+
+	// MD5 lookup fetches /beatmaps/lookup?checksum=... and follows up with /beatmapsets/800.
+	expect(t, h.get(scoresURL(md5A, "whatever.osu", "")), http.StatusOK,
+		"2|false|801|800|0|0|\n0\nArtist - Title [Insane]\n0.0\n\n")
+	if tokenCalls != 1 {
+		t.Fatalf("tokenCalls = %d, want 1", tokenCalls)
+	}
+	if !slices.Equal(apiCalls, []string{"/api/v2/beatmaps/lookup?checksum=" + md5A, "/api/v2/beatmapsets/800"}) {
+		t.Fatalf("apiCalls = %v", apiCalls)
+	}
+	// Sibling difficulty from /beatmapsets/800 is cached too.
+	if sib, err := h.db.GetBeatmapByMD5(context.Background(), md5B); err != nil || sib.ID != 802 {
+		t.Fatalf("sibling beatmap = %+v, err = %v", sib, err)
+	}
+
+	// Beatmap ID lookup reuses cached token.
+	expect(t, h.get("/web/osu-search-set.php?b=901&"+authQuery("cookiezi")), http.StatusOK,
+		"900.osz|Art2|Song2|Map2|5|10.0|2022-01-01 00:00:00|900|0|0|0|0|0")
+	if tokenCalls != 1 {
+		t.Fatalf("token was not reused: tokenCalls = %d", tokenCalls)
+	}
+
+	// Revoked/expired token (401) triggers a single refresh and retry.
+	force401 = true
+	expect(t, h.get("/web/osu-search-set.php?s=950&"+authQuery("cookiezi")), http.StatusOK,
+		"950.osz|Art3|Song3|Map3|3|10.0|2023-03-04 05:06:07|950|0|0|0|0|0")
+	if tokenCalls != 2 {
+		t.Fatalf("tokenCalls after 401 = %d, want 2", tokenCalls)
+	}
+
+	// Unreachable official API returns unknown map without falling back to mirror.
+	down = true
+	expect(t, h.get(scoresURL(strings.Repeat("5", 32), "unknown.osu", "")), http.StatusOK, "-1|false")
+	if mirrorHits != 0 {
+		t.Fatalf("mirrorHits = %d, want 0", mirrorHits)
+	}
+}
+
 // Finding 4: a resubmitted play (same online checksum) is ignored.
 func TestSubmitScoreDuplicate(t *testing.T) {
 	h := newHarness(t)
