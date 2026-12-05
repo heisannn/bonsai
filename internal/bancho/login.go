@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -139,6 +140,32 @@ func (s *Server) loadStats(ctx context.Context, userID int32, mode uint8) (modeS
 	}, nil
 }
 
+// dropNormalLocked removes userID's non-tourney sessions from the hub and
+// returns them so their rows can be deleted. Tourney sessions are kept: a
+// user may run several tourney clients next to one normal client.
+func (h *Hub) dropNormalLocked(userID int32) []*PlayerSession {
+	var dropped []*PlayerSession
+	for _, o := range h.byUserID[userID] {
+		if !o.IsTourney {
+			dropped = append(dropped, o)
+		}
+	}
+	for _, o := range dropped {
+		h.removeLocked(o)
+	}
+	return dropped
+}
+
+// deleteSessions deletes the rows of sessions already removed from the hub.
+func (s *Server) deleteSessions(ctx context.Context, sessions []*PlayerSession) error {
+	for _, o := range sessions {
+		if err := s.q.DeleteSession(ctx, o.Token); err != nil {
+			return fmt.Errorf("delete old session: %w", err)
+		}
+	}
+	return nil
+}
+
 // login authenticates the client and returns the cho-token and packets. A
 // non-nil error is an internal failure (HTTP 500).
 func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBanchoParams) (string, []byte, error) {
@@ -159,21 +186,27 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		return "incorrect-credentials", incorrect, nil
 	}
 	privs := auth.Privileges(user.Privileges)
-	if req.Stream == "tourney" && !(privs.Has(auth.PrivSupporter) && privs.Has(auth.PrivUnrestricted)) {
+	isTourney := req.Stream == "tourney"
+	if isTourney && !(privs.Has(auth.PrivSupporter) && privs.Has(auth.PrivUnrestricted)) {
 		return "no", protocol.UserID(-1), nil
 	}
 
 	now := s.now()
-	s.hub.mu.Lock()
-	old := s.hub.byUserID[user.ID]
-	if old != nil && now.Sub(old.LastSeen) < reloginGrace {
+	var stale []*PlayerSession
+	if !isTourney {
+		s.hub.mu.Lock()
+		if slices.ContainsFunc(s.hub.byUserID[user.ID], func(o *PlayerSession) bool {
+			return !o.IsTourney && now.Sub(o.LastSeen) < reloginGrace
+		}) {
+			s.hub.mu.Unlock()
+			return "user-already-logged-in", concat(protocol.UserID(-1), protocol.Notification("User already logged in.")), nil
+		}
+		stale = s.hub.dropNormalLocked(user.ID)
 		s.hub.mu.Unlock()
-		return "user-already-logged-in", concat(protocol.UserID(-1), protocol.Notification("User already logged in.")), nil
 	}
-	if old != nil {
-		s.hub.removeLocked(old)
+	if err := s.deleteSessions(ctx, stale); err != nil {
+		return "", nil, err
 	}
-	s.hub.mu.Unlock()
 
 	country, lat, lon := resolveLocation(params, user.Country)
 	if strings.TrimSpace(user.Country) == "XX" && country != "XX" {
@@ -189,9 +222,6 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	}
 
 	token := uuid.New()
-	if err := s.q.DeleteSessionsByUser(ctx, user.ID); err != nil {
-		return "", nil, fmt.Errorf("delete old sessions: %w", err)
-	}
 	if _, err := s.q.CreateSession(ctx, sqlc.CreateSessionParams{
 		Token: token, UserID: user.ID, ClientVersion: req.Version, ClientHash: req.ClientHashes,
 		Country: country, Latitude: lat, Longitude: lon,
@@ -217,7 +247,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	p := &PlayerSession{
 		Token: token, UserID: user.ID, Name: user.Name, SafeName: user.SafeName, Privileges: privs,
 		UTCOffset: req.UTCOffset, Country: country, Latitude: lat, Longitude: lon,
-		Stats: stats, BlockNonFriendDMs: req.PMPrivate,
+		Stats: stats, BlockNonFriendDMs: req.PMPrivate, IsTourney: isTourney,
 		Friends: make(map[int32]struct{}, len(friendIDs)), JoinedChannels: map[string]struct{}{},
 		LoginTime: now, LastSeen: now,
 	}
@@ -242,6 +272,10 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	)
 
 	s.hub.mu.Lock()
+	var raced []*PlayerSession
+	if !isTourney {
+		raced = s.hub.dropNormalLocked(user.ID) // a concurrent login for the same user won the race
+	}
 	var autoJoin []*ChannelState
 	for _, c := range s.hub.channels {
 		if c.AutoJoin && canAccess(privs, c.ReadPriv) && c.Name != "#lobby" {
@@ -250,6 +284,8 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	}
 	slices.SortFunc(autoJoin, func(a, b *ChannelState) int { return strings.Compare(a.Name, b.Name) })
 	for _, c := range autoJoin {
+		c.Members[user.ID] = struct{}{}
+		p.JoinedChannels[c.Name] = struct{}{}
 		write(c.infoPacket())
 	}
 	write(protocol.ChannelInfoEnd())
@@ -262,18 +298,13 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	}
 	write(protocol.FriendsList(friendIDs), protocol.SilenceEnd(silence), p.presencePacket(), p.statsPacket())
 
-	others := s.hub.sessionsLocked()
-	for _, o := range others {
-		if !o.restricted() {
+	for _, o := range s.hub.sessionsLocked() {
+		if o.UserID != user.ID && !o.restricted() {
 			write(o.presencePacket(), o.statsPacket())
 		}
 	}
-	if prev := s.hub.byUserID[user.ID]; prev != nil {
-		s.hub.removeLocked(prev) // a concurrent login for the same user won the race
-		others = s.hub.sessionsLocked()
-	}
-	s.hub.byToken[token] = p
-	s.hub.byUserID[user.ID] = p
+	others := slices.Collect(maps.Values(s.hub.byToken))
+	s.hub.addLocked(p)
 	if !p.restricted() {
 		announce := concat(p.presencePacket(), p.statsPacket())
 		for _, o := range others {
@@ -289,6 +320,9 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		}
 	}
 	s.hub.mu.Unlock()
+	if err := s.deleteSessions(ctx, raced); err != nil {
+		s.logger.Warn("delete raced sessions", "user_id", user.ID, "err", err)
+	}
 
 	if p.restricted() {
 		write(protocol.AccountRestricted())

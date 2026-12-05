@@ -84,7 +84,7 @@ func (s *Server) SweepStale(ctx context.Context, maxIdle time.Duration) {
 	cutoff := s.now().Add(-maxIdle)
 	var stale []*PlayerSession
 	s.hub.mu.Lock()
-	for _, p := range s.hub.byUserID {
+	for _, p := range s.hub.byToken {
 		if p.LastSeen.Before(cutoff) {
 			stale = append(stale, p)
 			s.hub.removeLocked(p)
@@ -144,12 +144,43 @@ func writePackets(c *echo.Context, start time.Time, body []byte) error {
 
 func concat(pkts ...[]byte) []byte { return bytes.Join(pkts, nil) }
 
+func restartPackets() []byte {
+	return concat(protocol.Notification("Server has restarted."), protocol.Restart(0))
+}
+
+// Register mounts srv's handlers on e. POST / gets postBanchoHeaderMiddleware
+// so header problems get Bancho's answers instead of the generated binder's 400.
+func Register(e *echo.Echo, srv *Server) {
+	banchoapi.RegisterHandlersWithOptions(e, srv, banchoapi.RegisterHandlersOptions{
+		OperationMiddlewares: map[string][]echo.MiddlewareFunc{
+			"postBancho": {postBanchoHeaderMiddleware()},
+		},
+	})
+}
+
+// postBanchoHeaderMiddleware rejects a User-Agent other than "osu!" with 422,
+// and answers an osu-token that is not a UUID (a token from another server)
+// with RESTART, like an unknown session.
+func postBanchoHeaderMiddleware() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			start := time.Now()
+			if c.Request().Header.Get("User-Agent") != string(banchoapi.PostBanchoParamsUserAgentOsu) {
+				return validationError(c, start)
+			}
+			if raw := c.Request().Header.Get("osu-token"); raw != "" {
+				if _, err := uuid.Parse(raw); err != nil {
+					return writePackets(c, start, restartPackets())
+				}
+			}
+			return next(c)
+		}
+	}
+}
+
 // PostBancho handles login (no osu-token) and packet exchange (osu-token).
 func (s *Server) PostBancho(c *echo.Context, params banchoapi.PostBanchoParams) error {
 	start := time.Now()
-	if params.UserAgent != banchoapi.PostBanchoParamsUserAgentOsu {
-		return validationError(c, start)
-	}
 	body, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, maxBodyBytes))
 	if err != nil {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "request body too large")
@@ -180,12 +211,23 @@ func validationError(c *echo.Context, start time.Time) error {
 	})
 }
 
-// poll dispatches the client's packets and returns its queued output.
+// poll syncs the session with the database, dispatches the client's packets
+// and returns its queued output.
 func (s *Server) poll(ctx context.Context, token uuid.UUID, body []byte) []byte {
 	p := s.hub.get(token)
 	if p == nil {
-		return concat(protocol.Notification("Server has restarted."), protocol.Restart(0))
+		return restartPackets()
 	}
+	// The osu! service may revoke the session row; treat that as a logout.
+	rows, err := s.q.TouchSession(ctx, p.Token)
+	if err != nil {
+		s.logger.Warn("touch session", "user_id", p.UserID, "err", err)
+	} else if rows == 0 {
+		s.hub.remove(p)
+		return restartPackets()
+	}
+	s.refreshUser(ctx, p)
+
 	frames, err := protocol.ReadFrames(body)
 	if err != nil {
 		s.logger.Warn("malformed packet stream", "user_id", p.UserID, "err", err)
@@ -199,11 +241,41 @@ func (s *Server) poll(ctx context.Context, token uuid.UUID, body []byte) []byte 
 	out := bytes.Clone(p.queue.Bytes())
 	p.queue.Reset()
 	s.hub.mu.Unlock()
-
-	if err := s.q.TouchSession(ctx, p.Token); err != nil {
-		s.logger.Warn("touch session", "user_id", p.UserID, "err", err)
-	}
 	return out
+}
+
+// refreshUser reloads privileges and silence, which the osu! service changes
+// (e.g. restricting on a bad replay). A newly restricted player is told so,
+// leaves channels it can no longer read, and disappears for everyone else.
+func (s *Server) refreshUser(ctx context.Context, p *PlayerSession) {
+	u, err := s.q.GetUserByID(ctx, p.UserID)
+	if err != nil {
+		s.logger.Warn("refresh user", "user_id", p.UserID, "err", err)
+		return
+	}
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	wasRestricted := p.restricted()
+	p.Privileges = auth.Privileges(u.Privileges)
+	if u.SilenceEnd != nil {
+		p.SilenceEnd = *u.SilenceEnd
+	}
+	if wasRestricted || !p.restricted() {
+		return
+	}
+	p.enqueue(protocol.AccountRestricted())
+	for name := range p.JoinedChannels {
+		if c, ok := s.hub.channels[name]; ok && !canAccess(p.Privileges, c.ReadPriv) {
+			s.hub.partLocked(p, c)
+			p.enqueue(protocol.ChannelKick(name))
+		}
+	}
+	logout := protocol.UserLogout(p.UserID)
+	for _, o := range s.hub.byToken {
+		if o.UserID != p.UserID {
+			o.enqueue(logout)
+		}
+	}
 }
 
 func isNoRows(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

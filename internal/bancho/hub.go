@@ -51,6 +51,9 @@ type PlayerSession struct {
 	PresenceFilter    int32
 	Friends           map[int32]struct{}
 
+	// IsTourney marks a tournament-client session; a user may hold several.
+	IsTourney bool
+
 	LoginTime time.Time
 	LastSeen  time.Time
 
@@ -125,11 +128,14 @@ type MatchState struct {
 	HostName   string
 }
 
-// Hub holds every online session, channel and match.
+// Hub holds every online session, channel and match. byToken has one entry
+// per connection; byUserID lists every connection of a user (several only
+// for tourney clients). ChannelState.Members is keyed by user, so a user stays
+// a member while any of their sessions has joined the channel.
 type Hub struct {
 	mu       sync.Mutex
 	byToken  map[uuid.UUID]*PlayerSession
-	byUserID map[int32]*PlayerSession
+	byUserID map[int32][]*PlayerSession
 	channels map[string]*ChannelState
 	matches  map[int32]*MatchState
 }
@@ -138,7 +144,7 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{
 		byToken:  map[uuid.UUID]*PlayerSession{},
-		byUserID: map[int32]*PlayerSession{},
+		byUserID: map[int32][]*PlayerSession{},
 		channels: map[string]*ChannelState{},
 		matches:  map[int32]*MatchState{},
 	}
@@ -159,11 +165,11 @@ func (h *Hub) SetChannels(chs []ChannelState) {
 	h.channels = next
 }
 
-// sessionsLocked returns the sessions ordered by user ID.
+// sessionsLocked returns one session per online user, ordered by user ID.
 func (h *Hub) sessionsLocked() []*PlayerSession {
 	out := make([]*PlayerSession, 0, len(h.byUserID))
-	for _, s := range h.byUserID {
-		out = append(out, s)
+	for _, ss := range h.byUserID {
+		out = append(out, ss[0])
 	}
 	slices.SortFunc(out, func(a, b *PlayerSession) int { return int(a.UserID) - int(b.UserID) })
 	return out
@@ -176,33 +182,63 @@ func (h *Hub) get(token uuid.UUID) *PlayerSession {
 	return h.byToken[token]
 }
 
+// addLocked registers s as one more session of its user.
+func (h *Hub) addLocked(s *PlayerSession) {
+	h.byToken[s.Token] = s
+	h.byUserID[s.UserID] = append(h.byUserID[s.UserID], s)
+}
+
+// userInChannelLocked reports whether any session of userID has joined name.
+func (h *Hub) userInChannelLocked(userID int32, name string) bool {
+	return slices.ContainsFunc(h.byUserID[userID], func(o *PlayerSession) bool {
+		_, ok := o.JoinedChannels[name]
+		return ok
+	})
+}
+
+// partLocked takes s out of c, dropping the user from c.Members (and telling
+// readers the new count) once none of the user's sessions remain in it.
+func (h *Hub) partLocked(s *PlayerSession, c *ChannelState) {
+	delete(s.JoinedChannels, c.Name)
+	if h.userInChannelLocked(s.UserID, c.Name) {
+		return
+	}
+	delete(c.Members, s.UserID)
+	h.broadcastChannelInfoLocked(c)
+}
+
 // broadcastChannelInfoLocked sends c's CHANNEL_INFO to every session that can read it.
 func (h *Hub) broadcastChannelInfoLocked(c *ChannelState) {
 	pkt := c.infoPacket()
-	for _, o := range h.byUserID {
+	for _, o := range h.byToken {
 		if canAccess(o.Privileges, c.ReadPriv) {
 			o.enqueue(pkt)
 		}
 	}
 }
 
-// removeLocked drops s from the hub and its channels and tells the others.
+// removeLocked drops s from the hub and its channels. Others are told the user
+// logged out only when s was the user's last session.
 func (h *Hub) removeLocked(s *PlayerSession) {
 	if h.byToken[s.Token] != s {
 		return
 	}
 	delete(h.byToken, s.Token)
-	delete(h.byUserID, s.UserID)
+	rest := slices.DeleteFunc(h.byUserID[s.UserID], func(o *PlayerSession) bool { return o == s })
+	if len(rest) == 0 {
+		delete(h.byUserID, s.UserID)
+	} else {
+		h.byUserID[s.UserID] = rest
+	}
 	for name := range s.JoinedChannels {
 		if c, ok := h.channels[name]; ok {
-			delete(c.Members, s.UserID)
-			h.broadcastChannelInfoLocked(c)
+			h.partLocked(s, c)
 		}
 	}
 	s.JoinedChannels = map[string]struct{}{}
-	if !s.restricted() {
+	if len(rest) == 0 && !s.restricted() {
 		pkt := protocol.UserLogout(s.UserID)
-		for _, o := range h.byUserID {
+		for _, o := range h.byToken {
 			o.enqueue(pkt)
 		}
 	}

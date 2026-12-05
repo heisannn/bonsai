@@ -8,7 +8,6 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/samber/do/v2"
 
-	banchoapi "github.com/heisannn/bonsai/internal/api/bancho"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
@@ -55,7 +54,7 @@ func ProvideRoutes(i do.Injector) (httpserver.RouteRegistrar, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(e *echo.Echo) { banchoapi.RegisterHandlers(e, srv) }, nil
+	return func(e *echo.Echo) { Register(e, srv) }, nil
 }
 
 // Package registers *Server and its routes.

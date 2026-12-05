@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
 
-	banchoapi "github.com/heisannn/bonsai/internal/api/bancho"
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/config"
@@ -47,6 +46,8 @@ type fakeQuerier struct {
 	dms      []sqlc.DirectMessage
 	sessions map[uuid.UUID]sqlc.BanchoSession
 	touched  int
+
+	modeUpdates []sqlc.UpdateSessionModeParams
 }
 
 func newFakeQuerier() *fakeQuerier {
@@ -137,11 +138,33 @@ func (f *fakeQuerier) DeleteSession(_ context.Context, token uuid.UUID) error {
 	return nil
 }
 
-func (f *fakeQuerier) TouchSession(context.Context, uuid.UUID) error {
+func (f *fakeQuerier) TouchSession(_ context.Context, token uuid.UUID) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.touched++
+	if _, ok := f.sessions[token]; !ok {
+		return 0, nil
+	}
+	return 1, nil
+}
+
+func (f *fakeQuerier) UpdateSessionMode(_ context.Context, arg sqlc.UpdateSessionModeParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modeUpdates = append(f.modeUpdates, arg)
+	if s, ok := f.sessions[arg.Token]; ok {
+		s.Mode = arg.Mode
+		f.sessions[arg.Token] = s
+	}
 	return nil
+}
+
+func (f *fakeQuerier) setPrivileges(id int32, privs auth.Privileges) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[id]
+	u.Privileges = int32(privs)
+	f.users[id] = u
 }
 
 func (f *fakeQuerier) GetUserStats(_ context.Context, arg sqlc.GetUserStatsParams) (sqlc.UserStat, error) {
@@ -247,6 +270,7 @@ func newHarness(t *testing.T) *harness {
 	q.addUser(3, "Alice", auth.PrivUnrestricted|auth.PrivVerified, "JP")
 	q.addUser(4, "Bob Smith", auth.PrivUnrestricted|auth.PrivVerified, "US")
 	q.addUser(5, "Restricted", auth.PrivVerified, "XX")
+	q.addUser(7, "Referee", auth.PrivUnrestricted|auth.PrivVerified|auth.PrivSupporter, "KR")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := NewServer(q, config.Config{Domain: "example.test", WelcomeMessage: "hi!", MenuIconURL: "https://i", MenuIconOnclickURL: "https://o"}, logger)
 	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -255,7 +279,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	e := echo.New()
-	banchoapi.RegisterHandlers(e, srv)
+	Register(e, srv)
 	return &harness{t: t, q: q, srv: srv, e: e, clock: clock}
 }
 
@@ -599,8 +623,9 @@ func TestPublicChat(t *testing.T) {
 	h.poll(alice)
 
 	join := clientPacket(protocol.PacketChannelJoin, new(protocol.Writer).String("#osu"))
+	// #osu is auto-joined at login, so an explicit join only confirms it.
 	got := h.poll(alice, join)
-	if !slices.Equal(ids(got), []uint16{protocol.ServerChannelJoinSucc, protocol.ServerChannelInfo}) {
+	if !slices.Equal(ids(got), []uint16{protocol.ServerChannelJoinSucc}) {
 		t.Fatalf("join = %v", ids(got))
 	}
 	h.poll(bob, join)
@@ -779,7 +804,7 @@ func TestLogout(t *testing.T) {
 	h.clock.advance(2 * time.Second)
 	h.poll(bob, logout)
 	got := h.poll(alice)
-	if !slices.Equal(ids(got), []uint16{protocol.ServerUserLogout}) || protocol.NewReader(got[0].Payload).I32() != 4 {
+	if !slices.Equal(logouts(got), []int32{4}) || channelCount(t, got, "#osu") != 1 {
 		t.Fatalf("alice = %v", ids(got))
 	}
 	if got := h.poll(bob); !slices.Equal(ids(got), []uint16{protocol.ServerNotification, protocol.ServerRestart}) {
@@ -796,7 +821,7 @@ func TestSweepStale(t *testing.T) {
 	if got := h.poll(alice); find(got, protocol.ServerRestart) == nil {
 		t.Fatalf("alice should be swept: %v", ids(got))
 	}
-	if got := h.poll(bob); !slices.Equal(ids(got), []uint16{protocol.ServerUserLogout}) {
+	if got := h.poll(bob); !slices.Equal(logouts(got), []int32{3}) || channelCount(t, got, "#osu") != 1 {
 		t.Fatalf("bob = %v", ids(got))
 	}
 }
@@ -858,8 +883,7 @@ func TestSweeperStopsOnShutdown(t *testing.T) {
 	tok := uuid.New()
 	p := &PlayerSession{Token: tok, UserID: 1, LastSeen: time.Now().Add(-time.Hour)}
 	s.hub.mu.Lock()
-	s.hub.byToken[tok] = p
-	s.hub.byUserID[1] = p
+	s.hub.addLocked(p)
 	s.hub.mu.Unlock()
 
 	s.StartSweeper(time.Millisecond, time.Minute)
@@ -888,5 +912,339 @@ func TestSweeperStopsOnShutdown(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Shutdown did not return")
+	}
+}
+
+type statsView struct {
+	UserID int32
+	Mods   int32
+	Mode   uint8
+	Ranked int64
+	PP     uint16
+}
+
+func readStats(t *testing.T, f protocol.Frame) statsView {
+	t.Helper()
+	r := protocol.NewReader(f.Payload)
+	var v statsView
+	v.UserID = r.I32()
+	r.U8()
+	_ = r.String()
+	_ = r.String()
+	v.Mods = r.I32()
+	v.Mode = r.U8()
+	r.I32()
+	v.Ranked = r.I64()
+	r.F32()
+	r.I32()
+	r.I64()
+	r.I32()
+	v.PP = r.U16()
+	if r.Err() != nil {
+		t.Fatalf("stats payload: %v", r.Err())
+	}
+	return v
+}
+
+func channelCount(t *testing.T, fs []protocol.Frame, name string) int {
+	t.Helper()
+	for _, f := range find(fs, protocol.ServerChannelInfo) {
+		r := protocol.NewReader(f.Payload)
+		if r.String() == name {
+			_ = r.String()
+			return int(r.U16())
+		}
+	}
+	t.Fatalf("no CHANNEL_INFO for %s in %v", name, ids(fs))
+	return 0
+}
+
+func logouts(fs []protocol.Frame) []int32 {
+	var out []int32
+	for _, f := range find(fs, protocol.ServerUserLogout) {
+		out = append(out, protocol.NewReader(f.Payload).I32())
+	}
+	return out
+}
+
+// Finding 1: stats changed by score submission are picked up on request.
+func TestRequestStatusUpdateReloadsStats(t *testing.T) {
+	h := newHarness(t)
+	alice := h.mustLogin("alice")
+	h.q.mu.Lock()
+	h.q.stats[3] = sqlc.UserStat{UserID: 3, Mode: 0, RankedScore: 5, Pp: 321}
+	h.q.mu.Unlock()
+	got := find(h.poll(alice, clientPacket(protocol.PacketRequestStatusUpdate, nil)), protocol.ServerUserStats)
+	if len(got) != 1 {
+		t.Fatalf("stats packets = %d", len(got))
+	}
+	if v := readStats(t, got[0]); v.PP != 321 || v.Ranked != 5 {
+		t.Fatalf("stats = %+v", v)
+	}
+}
+
+// Finding 1: a restriction written by the osu! service applies on the next poll.
+func TestPollAppliesExternalRestriction(t *testing.T) {
+	h := newHarness(t)
+	alice, bob := h.mustLogin("alice"), h.mustLogin("bob smith")
+	h.poll(alice)
+	h.poll(bob)
+
+	h.q.setPrivileges(3, auth.PrivVerified)
+	got := h.poll(alice, clientPacket(protocol.PacketSendPublicMessage, msgPayload("cheater", "#osu")))
+	if len(find(got, protocol.ServerAccountRestricted)) != 1 {
+		t.Fatalf("alice = %v", ids(got))
+	}
+	if len(find(got, protocol.ServerChannelKick)) != 2 {
+		t.Fatalf("alice should be kicked from #announce and #osu: %v", ids(got))
+	}
+	bobSees := h.poll(bob)
+	if msgs := messages(bobSees); len(msgs) != 0 {
+		t.Fatalf("restricted message delivered: %+v", msgs)
+	}
+	if !slices.Equal(logouts(bobSees), []int32{3}) {
+		t.Fatalf("bob = %v", ids(bobSees))
+	}
+	if n := channelCount(t, bobSees, "#osu"); n != 1 {
+		t.Fatalf("#osu count = %d", n)
+	}
+	// Restriction is announced once.
+	if got := h.poll(alice); len(find(got, protocol.ServerAccountRestricted)) != 0 {
+		t.Fatalf("second poll = %v", ids(got))
+	}
+}
+
+// Finding 1: a session row deleted by the osu! service ends the Bancho session.
+func TestPollRevokedSession(t *testing.T) {
+	h := newHarness(t)
+	alice, bob := h.mustLogin("alice"), h.mustLogin("bob smith")
+	h.poll(bob)
+
+	h.q.mu.Lock()
+	delete(h.q.sessions, uuid.MustParse(alice))
+	h.q.mu.Unlock()
+	restart := []uint16{protocol.ServerNotification, protocol.ServerRestart}
+	if got := h.poll(alice, clientPacket(protocol.PacketSendPublicMessage, msgPayload("hi", "#osu"))); !slices.Equal(ids(got), restart) {
+		t.Fatalf("alice = %v", ids(got))
+	}
+	bobSees := h.poll(bob)
+	if len(messages(bobSees)) != 0 || !slices.Equal(logouts(bobSees), []int32{3}) {
+		t.Fatalf("bob = %v", ids(bobSees))
+	}
+	if got := h.poll(alice); !slices.Equal(ids(got), restart) {
+		t.Fatalf("alice again = %v", ids(got))
+	}
+}
+
+// Finding 2: auto-join channels count the player and accept chat without CHANNEL_JOIN.
+func TestAutoJoinChannels(t *testing.T) {
+	h := newHarness(t)
+	alice, fs := h.login("alice", nil)
+	if n := channelCount(t, fs, "#osu"); n != 1 {
+		t.Fatalf("alice sees #osu count %d", n)
+	}
+	bob, fs := h.login("bob smith", nil)
+	if n := channelCount(t, fs, "#osu"); n != 2 {
+		t.Fatalf("bob sees #osu count %d", n)
+	}
+	if n := channelCount(t, h.poll(alice), "#osu"); n != 2 {
+		t.Fatalf("alice update #osu count %d", n)
+	}
+	h.poll(bob, clientPacket(protocol.PacketSendPublicMessage, msgPayload("hello", "#osu")))
+	if msgs := messages(h.poll(alice)); len(msgs) != 1 || msgs[0].Text != "hello" || msgs[0].Recipient != "#osu" {
+		t.Fatalf("alice got %+v", msgs)
+	}
+}
+
+func TestStatsMode(t *testing.T) {
+	cases := []struct {
+		mode uint8
+		mods int32
+		want uint8
+	}{
+		{0, 0, 0}, {1, 64, 1}, {0, 128, 4}, {2, 128, 6}, {3, 128, 3},
+		{0, 8192, 8}, {1, 8192, 1}, {0, 128 | 8192, 4},
+	}
+	for _, c := range cases {
+		if got := statsMode(c.mode, c.mods); got != c.want {
+			t.Errorf("statsMode(%d, %d) = %d, want %d", c.mode, c.mods, got, c.want)
+		}
+	}
+}
+
+func changeAction(mods uint32, mode uint8) []byte {
+	return clientPacket(protocol.PacketChangeAction, new(protocol.Writer).U8(0).String("").String("").U32(mods).U8(mode).I32(0))
+}
+
+// Finding 5: toggling relax without changing the vanilla mode switches to RX stats.
+func TestChangeActionRelaxStats(t *testing.T) {
+	h := newHarness(t)
+	alice := h.mustLogin("alice")
+	h.q.mu.Lock()
+	h.q.stats[3] = sqlc.UserStat{UserID: 3, Mode: 4, RankedScore: 9, Pp: 900}
+	h.q.mu.Unlock()
+
+	got := find(h.poll(alice, changeAction(128, 0)), protocol.ServerUserStats)
+	if len(got) != 1 {
+		t.Fatal("no stats")
+	}
+	if v := readStats(t, got[0]); v.PP != 900 || v.Mode != 0 || v.Mods != 128 {
+		t.Fatalf("relax stats = %+v", v)
+	}
+	got = find(h.poll(alice, changeAction(0, 0)), protocol.ServerUserStats)
+	if v := readStats(t, got[0]); v.PP != 0 {
+		t.Fatalf("vanilla stats = %+v", v)
+	}
+}
+
+// Finding 12: the session's vanilla mode is persisted for the osu! service.
+func TestChangeActionPersistsSessionMode(t *testing.T) {
+	h := newHarness(t)
+	alice := h.mustLogin("alice")
+	tok := uuid.MustParse(alice)
+	h.poll(alice, changeAction(128, 0)) // relax only: vanilla mode unchanged
+	h.poll(alice, changeAction(0, 3))
+	h.poll(alice, changeAction(64, 3))
+	h.q.mu.Lock()
+	defer h.q.mu.Unlock()
+	want := []sqlc.UpdateSessionModeParams{{Token: tok, Mode: 3}}
+	if !slices.Equal(h.q.modeUpdates, want) {
+		t.Fatalf("mode updates = %+v", h.q.modeUpdates)
+	}
+	if m := h.q.sessions[tok].Mode; m != 3 {
+		t.Fatalf("session mode = %d", m)
+	}
+}
+
+// Finding 9: header problems get Bancho's answers instead of a binder 400.
+func TestPostBanchoHeaders(t *testing.T) {
+	h := newHarness(t)
+	rec := h.do(http.MethodPost, "/", nil, map[string]string{"osu-token": "not-a-uuid"})
+	if rec.Code != http.StatusOK || rec.Header().Get("cho-token") != "" || rec.Header().Get("process-time") == "" {
+		t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+	}
+	if !bytes.Equal(rec.Body.Bytes(), restartPackets()) {
+		t.Fatalf("body = % x", rec.Body.Bytes())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("x"))
+	req.Header.Del("User-Agent")
+	rec = httptest.NewRecorder()
+	h.e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || rec.Header().Get("process-time") == "" {
+		t.Fatalf("missing UA: status=%d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"User-Agent"`) {
+		t.Fatalf("missing UA body = %s", rec.Body)
+	}
+}
+
+const tourneyClientInfo = "b20231030tourney|9|0|0a1b:00-15-5D-01-02-03.:1f2e:9a8b:aa11:|0"
+
+func (h *harness) tourneyLogin(name string) string {
+	h.t.Helper()
+	rec := h.do(http.MethodPost, "/", loginBody(name, testPassword, tourneyClientInfo), nil)
+	token := rec.Header().Get("cho-token")
+	if _, err := uuid.Parse(token); err != nil {
+		h.t.Fatalf("tourney login %s: cho-token %q", name, token)
+	}
+	return token
+}
+
+// Finding 13: tourney clients hold concurrent sessions for one user.
+func TestTourneyConcurrentLogins(t *testing.T) {
+	h := newHarness(t)
+	bob := h.mustLogin("bob smith")
+	t1 := h.tourneyLogin("referee")
+	t2 := h.tourneyLogin("referee")
+	normal := h.mustLogin("referee") // a normal client may sit beside tourney ones
+	if t1 == t2 || t1 == normal {
+		t.Fatal("tokens reused")
+	}
+	h.q.mu.Lock()
+	if len(h.q.sessions) != 4 {
+		t.Fatalf("db sessions = %d", len(h.q.sessions))
+	}
+	h.q.mu.Unlock()
+
+	// Bob sees each logged-in player once in the online list.
+	rec := h.do(http.MethodGet, "/online", nil, nil)
+	if c := strings.Count(rec.Body.String(), "(7): referee"); c != 1 {
+		t.Fatalf("/online lists referee %d times:\n%s", c, rec.Body)
+	}
+	_, fs := h.login("alice", nil)
+	if n := len(find(fs, protocol.ServerUserPresence)); n != 3 {
+		t.Fatalf("alice sees %d presences", n)
+	}
+	h.poll(t1)
+	h.poll(t2)
+	h.poll(normal)
+	h.poll(bob)
+
+	// DMs and channel messages reach every session; polls drain independently.
+	h.poll(bob, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("gl", "Referee")),
+		clientPacket(protocol.PacketSendPublicMessage, msgPayload("hi all", "#osu")))
+	for _, tok := range []string{t1, t2, normal} {
+		if msgs := messages(h.poll(tok)); len(msgs) != 2 {
+			t.Fatalf("session %s got %+v", tok, msgs)
+		}
+		if got := h.poll(tok); len(got) != 0 {
+			t.Fatalf("session %s second poll = %v", tok, ids(got))
+		}
+	}
+
+	// Logging out one tourney client keeps the others and the user online.
+	h.clock.advance(2 * time.Second)
+	h.poll(t1, clientPacket(protocol.PacketLogout, new(protocol.Writer).I32(0)))
+	if got := h.poll(t1); !slices.Equal(ids(got), []uint16{protocol.ServerNotification, protocol.ServerRestart}) {
+		t.Fatalf("t1 after logout = %v", ids(got))
+	}
+	if got := h.poll(bob); len(logouts(got)) != 0 {
+		t.Fatalf("bob saw logout while referee still online: %v", ids(got))
+	}
+	h.poll(bob, clientPacket(protocol.PacketSendPublicMessage, msgPayload("still here?", "#osu")))
+	if msgs := messages(h.poll(t2)); len(msgs) != 1 {
+		t.Fatalf("t2 got %+v", msgs)
+	}
+	h.q.mu.Lock()
+	_, t1Row := h.q.sessions[uuid.MustParse(t1)]
+	_, t2Row := h.q.sessions[uuid.MustParse(t2)]
+	h.q.mu.Unlock()
+	if t1Row || !t2Row {
+		t.Fatalf("db rows t1=%v t2=%v", t1Row, t2Row)
+	}
+
+	// Last sessions gone: now everyone hears the logout once.
+	h.poll(t2, clientPacket(protocol.PacketLogout, new(protocol.Writer).I32(0)))
+	if got := h.poll(bob); len(logouts(got)) != 0 {
+		t.Fatalf("logout before last session: %v", ids(got))
+	}
+	h.poll(normal, clientPacket(protocol.PacketLogout, new(protocol.Writer).I32(0)))
+	if got := logouts(h.poll(bob)); !slices.Equal(got, []int32{7}) {
+		t.Fatalf("bob logouts = %v", got)
+	}
+}
+
+// Finding 13: a stale normal session is replaced without touching tourney sessions.
+func TestReloginKeepsTourneySessions(t *testing.T) {
+	h := newHarness(t)
+	tour := h.tourneyLogin("referee")
+	first := h.mustLogin("referee")
+	if tok, _ := h.login("referee", nil); tok != "user-already-logged-in" {
+		t.Fatalf("token = %q", tok)
+	}
+	h.clock.advance(reloginGrace)
+	h.poll(tour)
+	second := h.mustLogin("referee")
+	h.q.mu.Lock()
+	_, firstRow := h.q.sessions[uuid.MustParse(first)]
+	_, tourRow := h.q.sessions[uuid.MustParse(tour)]
+	_, secondRow := h.q.sessions[uuid.MustParse(second)]
+	h.q.mu.Unlock()
+	if firstRow || !tourRow || !secondRow {
+		t.Fatalf("rows first=%v tour=%v second=%v", firstRow, tourRow, secondRow)
+	}
+	if got := h.poll(tour); find(got, protocol.ServerRestart) != nil {
+		t.Fatalf("tourney session dropped: %v", ids(got))
 	}
 }

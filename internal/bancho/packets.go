@@ -1,6 +1,7 @@
 package bancho
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -58,32 +59,58 @@ func (s *Server) dispatch(ctx context.Context, p *PlayerSession, f protocol.Fram
 	}
 }
 
+// Mod bits that move a player onto the relax/autopilot leaderboards.
+const (
+	modRelax     int32 = 128
+	modAutopilot int32 = 8192
+)
+
+// statsMode maps a vanilla mode (0-3) and mods to the user_stats mode:
+// relax adds 4 (not for mania), autopilot adds 8 (std only).
+func statsMode(vanillaMode uint8, mods int32) uint8 {
+	switch {
+	case mods&modRelax != 0 && vanillaMode != 3:
+		return vanillaMode + 4
+	case mods&modAutopilot != 0 && vanillaMode == 0:
+		return vanillaMode + 8
+	default:
+		return vanillaMode
+	}
+}
+
 func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, payload []byte) error {
 	a, err := protocol.ReadChangeAction(payload)
 	if err != nil {
 		return err
 	}
+	mods := int32(a.Mods)
 	s.hub.mu.Lock()
-	modeChanged := p.Mode != a.Mode
+	vanillaChanged := p.Mode != a.Mode
+	statsChanged := statsMode(p.Mode, p.Mods) != statsMode(a.Mode, mods)
 	s.hub.mu.Unlock()
 
 	var stats modeStats
-	if modeChanged {
-		if stats, err = s.loadStats(ctx, p.UserID, a.Mode); err != nil {
+	if statsChanged {
+		if stats, err = s.loadStats(ctx, p.UserID, statsMode(a.Mode, mods)); err != nil {
 			return err
+		}
+	}
+	if vanillaChanged {
+		if err := s.q.UpdateSessionMode(ctx, sqlc.UpdateSessionModeParams{Token: p.Token, Mode: int16(a.Mode)}); err != nil {
+			s.logger.Warn("update session mode", "user_id", p.UserID, "err", err)
 		}
 	}
 
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	p.Action, p.InfoText, p.MapMD5 = a.Action, a.InfoText, a.MapMD5
-	p.Mods, p.Mode, p.MapID = int32(a.Mods), a.Mode, a.MapID
-	if modeChanged {
+	p.Mods, p.Mode, p.MapID = mods, a.Mode, a.MapID
+	if statsChanged {
 		p.Stats = stats
 	}
 	if !p.restricted() {
 		pkt := p.statsPacket()
-		for _, o := range s.hub.byUserID {
+		for _, o := range s.hub.byToken {
 			o.enqueue(pkt)
 		}
 	}
@@ -116,13 +143,15 @@ func (s *Server) handlePublicMessage(_ context.Context, p *PlayerSession, payloa
 	if c == nil || s.silencedLocked(p) {
 		return nil
 	}
-	if _, joined := c.Members[p.UserID]; !joined || !canAccess(p.Privileges, c.WritePriv) {
+	if _, joined := p.JoinedChannels[c.Name]; !joined || !canAccess(p.Privileges, c.WritePriv) {
 		return nil
 	}
 	pkt := protocol.SendMessage(protocol.Message{Sender: p.Name, Text: text, Recipient: c.Name, SenderID: p.UserID})
 	for id := range c.Members {
-		if o := s.hub.byUserID[id]; o != nil && o != p {
-			o.enqueue(pkt)
+		for _, o := range s.hub.byUserID[id] {
+			if _, joined := o.JoinedChannels[c.Name]; joined && o != p {
+				o.enqueue(pkt)
+			}
 		}
 	}
 	return nil
@@ -145,25 +174,31 @@ func (s *Server) handlePrivateMessage(ctx context.Context, p *PlayerSession, pay
 		s.hub.mu.Unlock()
 		return nil
 	}
-	var target *PlayerSession
-	for _, o := range s.hub.byUserID {
-		if o.SafeName == targetSafe {
-			target = o
+	var targets []*PlayerSession
+	for _, ss := range s.hub.byUserID {
+		if ss[0].SafeName == targetSafe {
+			targets = ss
 			break
 		}
 	}
-	if target != nil {
+	if targets != nil {
 		defer s.hub.mu.Unlock()
-		if target == p {
+		target := targets[0]
+		if target.UserID == p.UserID {
 			return nil
 		}
 		if _, friend := target.Friends[p.UserID]; target.BlockNonFriendDMs && !friend {
 			p.enqueue(protocol.UserDMBlocked(target.Name))
 			return nil
 		}
-		target.enqueue(protocol.SendMessage(protocol.Message{Sender: p.Name, Text: text, Recipient: target.Name, SenderID: p.UserID}))
-		if target.AwayMessage != "" {
-			p.enqueue(protocol.SendMessage(protocol.Message{Sender: target.Name, Text: target.AwayMessage, Recipient: p.Name, SenderID: target.UserID}))
+		pkt := protocol.SendMessage(protocol.Message{Sender: p.Name, Text: text, Recipient: target.Name, SenderID: p.UserID})
+		away := ""
+		for _, o := range targets {
+			o.enqueue(pkt)
+			away = cmp.Or(away, o.AwayMessage)
+		}
+		if away != "" {
+			p.enqueue(protocol.SendMessage(protocol.Message{Sender: target.Name, Text: away, Recipient: p.Name, SenderID: target.UserID}))
 		}
 		return nil
 	}
@@ -208,13 +243,16 @@ func (s *Server) handleChannelJoin(_ context.Context, p *PlayerSession, payload 
 	if c == nil || !canAccess(p.Privileges, c.ReadPriv) {
 		return nil
 	}
-	if _, joined := c.Members[p.UserID]; joined {
+	// Auto-joined channels are already joined; still confirm so the client opens the tab.
+	p.enqueue(protocol.ChannelJoinSuccess(name))
+	if _, joined := p.JoinedChannels[name]; joined {
 		return nil
 	}
-	c.Members[p.UserID] = struct{}{}
 	p.JoinedChannels[name] = struct{}{}
-	p.enqueue(protocol.ChannelJoinSuccess(name))
-	s.hub.broadcastChannelInfoLocked(c)
+	if _, member := c.Members[p.UserID]; !member {
+		c.Members[p.UserID] = struct{}{}
+		s.hub.broadcastChannelInfoLocked(c)
+	}
 	return nil
 }
 
@@ -229,12 +267,10 @@ func (s *Server) handleChannelPart(_ context.Context, p *PlayerSession, payload 
 	if c == nil {
 		return nil
 	}
-	if _, joined := c.Members[p.UserID]; !joined {
+	if _, joined := p.JoinedChannels[name]; !joined {
 		return nil
 	}
-	delete(c.Members, p.UserID)
-	delete(p.JoinedChannels, name)
-	s.hub.broadcastChannelInfoLocked(c)
+	s.hub.partLocked(p, c)
 	return nil
 }
 
@@ -253,9 +289,19 @@ func (s *Server) handleLogout(ctx context.Context, p *PlayerSession, _ []byte) e
 	return nil
 }
 
-func (s *Server) handleRequestStatusUpdate(_ context.Context, p *PlayerSession, _ []byte) error {
+// handleRequestStatusUpdate re-reads the player's stats, which osu! (score
+// submission) changes outside this process.
+func (s *Server) handleRequestStatusUpdate(ctx context.Context, p *PlayerSession, _ []byte) error {
+	s.hub.mu.Lock()
+	mode := statsMode(p.Mode, p.Mods)
+	s.hub.mu.Unlock()
+	stats, err := s.loadStats(ctx, p.UserID, mode)
+	if err != nil {
+		return err
+	}
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
+	p.Stats = stats
 	p.enqueue(p.statsPacket())
 	return nil
 }
@@ -325,8 +371,8 @@ func (s *Server) enqueueUsers(p *PlayerSession, ids []int32, build func(*PlayerS
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for _, id := range ids {
-		if o := s.hub.byUserID[id]; o != nil && o != p && !o.restricted() {
-			p.enqueue(build(o))
+		if ss := s.hub.byUserID[id]; ss != nil && id != p.UserID && !ss[0].restricted() {
+			p.enqueue(build(ss[0]))
 		}
 	}
 }
@@ -355,7 +401,7 @@ func (s *Server) handleUserPresenceRequestAll(_ context.Context, p *PlayerSessio
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for _, o := range s.hub.sessionsLocked() {
-		if o != p && !o.restricted() {
+		if o.UserID != p.UserID && !o.restricted() {
 			p.enqueue(o.presencePacket())
 		}
 	}
