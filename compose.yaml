@@ -1,0 +1,120 @@
+# Local / single-host deployment of bonsai.
+#   docker compose up --build
+# Then reach a service through the proxy by Host header, e.g.
+#   curl -H 'Host: osu.localhost' http://localhost:8080/
+# Override DOMAIN, PROXY_PORT and POSTGRES_* via the environment or .env.
+
+x-service: &service
+  restart: unless-stopped
+
+x-database-url: &database-url postgres://${POSTGRES_USER:-bonsai}:${POSTGRES_PASSWORD:-bonsai}@postgres:5432/${POSTGRES_DB:-bonsai}?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bonsai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bonsai}
+      POSTGRES_DB: ${POSTGRES_DB:-bonsai}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  bancho:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: bancho
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: :8080
+      DOMAIN: ${DOMAIN:-localhost}
+      DATABASE_URL: *database-url
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+
+  osu:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: osu
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: :8080
+      DOMAIN: ${DOMAIN:-localhost}
+      DATABASE_URL: *database-url
+      DATA_DIR: /data
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    volumes:
+      - bonsai_data:/data
+
+  beatmaps:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: beatmaps
+    environment:
+      LISTEN_ADDR: :8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+
+  avatars:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: avatars
+    environment:
+      LISTEN_ADDR: :8080
+      DATA_DIR: /data
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    volumes:
+      - bonsai_data:/data:ro
+
+  assets:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: assets
+    environment:
+      LISTEN_ADDR: :8080
+      DATA_DIR: /data
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    volumes:
+      - bonsai_data:/data:ro
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${PROXY_PORT:-8080}:80"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - bancho
+      - osu
+      - beatmaps
+      - avatars
+      - assets
+
+volumes:
+  postgres_data:
+  bonsai_data:

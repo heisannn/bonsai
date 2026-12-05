@@ -1,0 +1,17 @@
+.git
+.github
+.claude
+.mise*
+data
+.data
+deploy
+docs
+*.md
+compose.yaml
+Dockerfile
+.dockerignore
+/bancho
+/osu
+/beatmaps
+/avatars
+/assets

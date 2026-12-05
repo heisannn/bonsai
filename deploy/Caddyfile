@@ -1,0 +1,50 @@
+# Routes the osu! stable subdomains to the bonsai services by Host header.
+#
+# Plain HTTP on :80 so `docker compose up` works on http://*.localhost:8080
+# without certificates. The host matcher ignores the port in the Host header.
+# For TLS in production, replace `:80` with explicit sites (e.g. `c.{$DOMAIN}`)
+# and drop `auto_https off` so Caddy obtains certificates, or terminate TLS
+# in front of this proxy.
+{
+	auto_https off
+	admin off
+}
+
+(proxy) {
+	reverse_proxy {args[0]} {
+		header_up Host {http.request.host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+:80 {
+	@bancho host c.{$DOMAIN:localhost} ce.{$DOMAIN:localhost} c4.{$DOMAIN:localhost} c5.{$DOMAIN:localhost} c6.{$DOMAIN:localhost} c.ppy.sh ce.ppy.sh c4.ppy.sh c5.ppy.sh c6.ppy.sh
+	handle @bancho {
+		import proxy bancho:8080
+	}
+
+	@osu host osu.{$DOMAIN:localhost} osu.ppy.sh
+	handle @osu {
+		import proxy osu:8080
+	}
+
+	@beatmaps host b.{$DOMAIN:localhost} b.ppy.sh
+	handle @beatmaps {
+		import proxy beatmaps:8080
+	}
+
+	@avatars host a.{$DOMAIN:localhost} a.ppy.sh
+	handle @avatars {
+		import proxy avatars:8080
+	}
+
+	@assets host assets.{$DOMAIN:localhost} assets.ppy.sh
+	handle @assets {
+		import proxy assets:8080
+	}
+
+	handle {
+		respond "unknown host" 404
+	}
+}
