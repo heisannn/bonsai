@@ -16,9 +16,19 @@ import (
 
 // GetBeatmapInfo handles POST /web/osu-getbeatmapinfo.php.
 func (s *Server) GetBeatmapInfo(c *echo.Context, params osuapi.GetBeatmapInfoParams) error {
-	user, ok, err := s.authOr401(c, params.U, params.H)
-	if !ok {
+	ctx := c.Request().Context()
+	user, sess, err := s.authenticatePlayer(ctx, params.U, params.H)
+	if errors.Is(err, errUnauthorized) {
+		return c.NoContent(http.StatusUnauthorized)
+	}
+	if err != nil {
 		return err
+	}
+	// Grades are shown for the mode the player has selected, which may be a
+	// convert of the map's own mode.
+	mode := sess.Mode
+	if mode < 0 || mode >= 4 {
+		mode = 0
 	}
 	// The body is JSON whatever Content-Type the client claims.
 	raw, err := io.ReadAll(c.Request().Body)
@@ -33,7 +43,6 @@ func (s *Server) GetBeatmapInfo(c *echo.Context, params osuapi.GetBeatmapInfoPar
 		return c.NoContent(http.StatusBadRequest)
 	}
 
-	ctx := c.Request().Context()
 	maps, err := s.q.ListBeatmapsByFilenames(ctx, *body.Filenames)
 	if err != nil {
 		return err
@@ -56,14 +65,12 @@ func (s *Server) GetBeatmapInfo(c *echo.Context, params osuapi.GetBeatmapInfoPar
 			continue
 		}
 		grades := [4]string{"N", "N", "N", "N"}
-		if bm.Mode >= 0 && bm.Mode < 4 {
-			best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: bm.Md5, Mode: bm.Mode})
-			switch {
-			case err == nil:
-				grades[bm.Mode] = best.Grade
-			case !isNotFound(err):
-				return err
-			}
+		best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: bm.Md5, Mode: mode})
+		switch {
+		case err == nil:
+			grades[mode] = best.Grade
+		case !isNotFound(err):
+			return err
 		}
 		lines = append(lines, fmt.Sprintf("%d|%d|%d|%s|%d|%s", i, bm.ID, bm.SetID, bm.Md5, apiStatus, strings.Join(grades[:], "|")))
 	}
@@ -73,7 +80,7 @@ func (s *Server) GetBeatmapInfo(c *echo.Context, params osuapi.GetBeatmapInfoPar
 // RateBeatmap handles GET /web/osu-rate.php.
 func (s *Server) RateBeatmap(c *echo.Context, params osuapi.RateBeatmapParams) error {
 	ctx := c.Request().Context()
-	user, err := s.authenticatePlayer(ctx, params.U, params.P)
+	user, _, err := s.authenticatePlayer(ctx, params.U, params.P)
 	if errors.Is(err, errUnauthorized) {
 		return c.String(http.StatusUnauthorized, "auth fail")
 	}
@@ -90,7 +97,7 @@ func (s *Server) RateBeatmap(c *echo.Context, params osuapi.RateBeatmapParams) e
 	}
 
 	if params.V == nil {
-		bm, err := s.q.GetBeatmapByMD5(ctx, params.C)
+		bm, err := s.beatmapByMD5(ctx, params.C)
 		if isNotFound(err) {
 			return text(c, "no exist")
 		}

@@ -85,6 +85,7 @@ var validGrades = map[string]bool{
 type submission struct {
 	mapMD5                               string
 	username                             string
+	checksum                             string
 	n300, n100, n50, ngeki, nkatu, nmiss int32
 	score                                int64
 	maxCombo                             int32
@@ -113,6 +114,7 @@ func parseSubmission(data string) (submission, error) {
 	}
 	sub.mapMD5 = f[0]
 	sub.username = strings.TrimRight(f[1], " ")
+	sub.checksum = f[2]
 	sub.n300, sub.n100, sub.n50 = i32(f[3]), i32(f[4]), i32(f[5])
 	sub.ngeki, sub.nkatu, sub.nmiss = i32(f[6]), i32(f[7]), i32(f[8])
 	score, err := strconv.ParseInt(f[9], 10, 64)
@@ -176,9 +178,10 @@ func (sub submission) totalHits() int32 {
 	return hits
 }
 
-// betterThan reports whether a new play beats the previous best.
-func betterThan(pp float64, score int64, prev sqlc.Score) bool {
-	if pp != prev.Pp {
+// betterThan reports whether a new play beats the previous best, ranking by
+// pp in pp-ordered modes (relax/autopilot) and by score otherwise.
+func betterThan(orderByPp bool, pp float64, score int64, prev sqlc.Score) bool {
+	if orderByPp && pp != prev.Pp {
 		return pp > prev.Pp
 	}
 	return score > prev.Score
@@ -225,7 +228,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 
 	ctx := r.Context()
 	mapMD5, _, _ := strings.Cut(string(plain), ":")
-	bm, err := s.q.GetBeatmapByMD5(ctx, mapMD5)
+	bm, err := s.beatmapByMD5(ctx, mapMD5)
 	if isNotFound(err) {
 		return text(c, "error: beatmap")
 	}
@@ -238,7 +241,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	if len(fields) > 1 {
 		username = strings.TrimRight(fields[1], " ")
 	}
-	user, err := s.authenticatePlayer(ctx, username, get("pass"))
+	user, _, err := s.authenticatePlayer(ctx, username, get("pass"))
 	if errors.Is(err, errUnauthorized) {
 		return c.NoContent(http.StatusOK)
 	}
@@ -249,6 +252,17 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	sub, err := parseSubmission(string(plain))
 	if err != nil {
 		return c.String(http.StatusBadRequest, err.Error())
+	}
+	// The client resubmits a score when it misses the response; the online
+	// checksum identifies the play.
+	if sub.checksum != "" {
+		dup, err := s.q.ScoreExistsByChecksum(ctx, sub.checksum)
+		if err != nil {
+			return err
+		}
+		if dup {
+			return text(c, "error: no")
+		}
 	}
 	if bmk := get("bmk"); bmk != bm.Md5 {
 		s.logger.Warn("score bmk does not match beatmap", "user_id", user.ID, "bmk", bmk, "md5", bm.Md5)
@@ -288,7 +302,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	status := scoreFailed
 	if sub.passed {
 		status = scoreSubmitted
-		if !hasPrev || betterThan(pp, sub.score, prev) {
+		if !hasPrev || betterThan(orderByPp, pp, sub.score, prev) {
 			status = scoreBest
 		}
 	}
@@ -301,7 +315,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 		MapMd5: bm.Md5, UserID: user.ID, Mode: sub.mode, Score: sub.score, Pp: pp, Accuracy: acc,
 		MaxCombo: sub.maxCombo, Mods: sub.mods, N300: sub.n300, N100: sub.n100, N50: sub.n50,
 		Nmiss: sub.nmiss, Nkatu: sub.nkatu, Ngeki: sub.ngeki, Grade: sub.grade, Perfect: sub.perfect,
-		Passed: sub.passed, Status: status, ClientFlags: sub.clientFlags,
+		Passed: sub.passed, Status: status, ClientFlags: sub.clientFlags, OnlineChecksum: sub.checksum,
 	})
 	if err != nil {
 		return err

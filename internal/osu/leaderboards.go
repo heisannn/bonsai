@@ -66,7 +66,7 @@ func (s *Server) GetScores(c *echo.Context, params osuapi.GetScoresParams) error
 	}
 	mode, mods := leaderboardMode(params.M, params.Mods)
 
-	bm, err := s.q.GetBeatmapByMD5(ctx, params.C)
+	bm, err := s.beatmapByMD5(ctx, params.C)
 	if isNotFound(err) {
 		// A known filename with a different MD5 means the local copy is outdated.
 		_, err := s.q.GetBeatmapByFilename(ctx, params.F)

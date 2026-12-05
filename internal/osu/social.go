@@ -110,9 +110,10 @@ func (s *Server) Comment(c *echo.Context) error {
 		if err != nil || comment == "" || len([]rune(comment)) > 80 {
 			return c.String(http.StatusBadRequest, "invalid starttime or comment")
 		}
-		colour := c.FormValue("f")
-		if len(colour) != 6 {
-			colour = ""
+		// Coloured comments are a supporter perk.
+		var colour string
+		if f := c.FormValue("f"); len(f) == 6 && auth.Privileges(user.Privileges).Has(auth.PrivSupporter) {
+			colour = f
 		}
 		_, err = s.q.CreateComment(ctx, sqlc.CreateCommentParams{
 			TargetID:   targetID,

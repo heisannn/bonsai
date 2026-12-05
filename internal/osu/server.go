@@ -106,35 +106,36 @@ func decodeName(s string) string {
 }
 
 // authenticatePlayer checks the name/password pair and that the player has a
-// live bancho session. It returns errUnauthorized when any check fails.
-func (s *Server) authenticatePlayer(ctx context.Context, username, passwordMD5 string) (sqlc.User, error) {
+// live bancho session, which it returns. It returns errUnauthorized when any
+// check fails.
+func (s *Server) authenticatePlayer(ctx context.Context, username, passwordMD5 string) (sqlc.User, sqlc.BanchoSession, error) {
 	user, err := s.q.GetUserBySafeName(ctx, auth.SafeName(decodeName(username)))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlc.User{}, errUnauthorized
+		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
 	if err != nil {
-		return sqlc.User{}, err
+		return sqlc.User{}, sqlc.BanchoSession{}, err
 	}
 	if !auth.VerifyPasswordMD5(passwordMD5, user.PwBcrypt) {
-		return sqlc.User{}, errUnauthorized
+		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
 	sess, err := s.q.GetLatestSessionByUser(ctx, user.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlc.User{}, errUnauthorized
+		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
 	if err != nil {
-		return sqlc.User{}, err
+		return sqlc.User{}, sqlc.BanchoSession{}, err
 	}
 	if s.now().Sub(sess.LastSeenAt) > SessionTTL {
-		return sqlc.User{}, errUnauthorized
+		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
-	return user, nil
+	return user, sess, nil
 }
 
 // authOr401 authenticates and, on failure, writes the empty 401 response.
 // ok is false when the handler should return err immediately.
 func (s *Server) authOr401(c *echo.Context, username, passwordMD5 string) (user sqlc.User, ok bool, err error) {
-	user, err = s.authenticatePlayer(c.Request().Context(), username, passwordMD5)
+	user, _, err = s.authenticatePlayer(c.Request().Context(), username, passwordMD5)
 	if errors.Is(err, errUnauthorized) {
 		return user, false, c.NoContent(http.StatusUnauthorized)
 	}

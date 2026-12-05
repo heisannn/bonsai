@@ -57,7 +57,7 @@ type mirrorSet struct {
 	RankedStatus     json.Number
 	LastUpdate       string
 	HasVideo         bool
-	ChildrenBeatmaps *[]mirrorBeatmap // null for sets the mirror has no difficulties for
+	ChildrenBeatmaps *[]mirrorBeatmap // null or empty for sets the mirror has no difficulties for
 }
 
 var directEscaper = strings.NewReplacer("|", "I")
@@ -136,7 +136,7 @@ func (s *Server) DirectSearch(c *echo.Context, params osuapi.DirectSearchParams)
 	}
 	lines := []string{count}
 	for _, set := range sets {
-		if set.ChildrenBeatmaps == nil {
+		if set.ChildrenBeatmaps == nil || len(*set.ChildrenBeatmaps) == 0 {
 			continue
 		}
 		lines = append(lines, formatDirectSet(set))
@@ -160,10 +160,10 @@ func (s *Server) DirectSearchSet(c *echo.Context, params osuapi.DirectSearchSetP
 	case params.S != nil:
 		setID = int32(*params.S)
 	case params.B != nil:
-		bm, err = s.q.GetBeatmapByID(ctx, int32(*params.B))
+		bm, err = s.beatmapByID(ctx, int32(*params.B))
 		setID = bm.SetID
 	case params.C != nil:
-		bm, err = s.q.GetBeatmapByMD5(ctx, *params.C)
+		bm, err = s.beatmapByMD5(ctx, *params.C)
 		setID = bm.SetID
 	default:
 		return c.NoContent(http.StatusOK)
@@ -174,7 +174,7 @@ func (s *Server) DirectSearchSet(c *echo.Context, params osuapi.DirectSearchSetP
 	if err != nil {
 		return err
 	}
-	set, err := s.q.GetBeatmapset(ctx, setID)
+	set, err := s.beatmapsetByID(ctx, setID)
 	if isNotFound(err) {
 		return c.NoContent(http.StatusOK)
 	}
