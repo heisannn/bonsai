@@ -11,16 +11,18 @@ import (
 
 const countMapLeaderboard = `-- name: CountMapLeaderboard :one
 SELECT count(*) FROM scores JOIN users ON users.id = scores.user_id
-WHERE scores.map_md5 = $1 AND scores.mode = $2 AND scores.status = 2 AND (users.privileges & 1) = 1
+WHERE scores.map_md5 = $1 AND scores.mode = $2 AND scores.status = 2
+  AND ((users.privileges & 1) = 1 OR users.id = $3::int)
 `
 
 type CountMapLeaderboardParams struct {
-	MapMd5 string
-	Mode   int16
+	MapMd5   string
+	Mode     int16
+	ViewerID int32
 }
 
 func (q *Queries) CountMapLeaderboard(ctx context.Context, arg CountMapLeaderboardParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countMapLeaderboard, arg.MapMd5, arg.Mode)
+	row := q.db.QueryRow(ctx, countMapLeaderboard, arg.MapMd5, arg.Mode, arg.ViewerID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -30,34 +32,37 @@ const createScore = `-- name: CreateScore :one
 
 INSERT INTO scores (
     map_md5, user_id, mode, score, pp, accuracy, max_combo, mods,
-    n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags
+    n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags,
+    online_checksum
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+    $20
 )
-RETURNING id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at
+RETURNING id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at, online_checksum
 `
 
 type CreateScoreParams struct {
-	MapMd5      string
-	UserID      int32
-	Mode        int16
-	Score       int64
-	Pp          float64
-	Accuracy    float64
-	MaxCombo    int32
-	Mods        int32
-	N300        int32
-	N100        int32
-	N50         int32
-	Nmiss       int32
-	Nkatu       int32
-	Ngeki       int32
-	Grade       string
-	Perfect     bool
-	Passed      bool
-	Status      int16
-	ClientFlags int32
+	MapMd5         string
+	UserID         int32
+	Mode           int16
+	Score          int64
+	Pp             float64
+	Accuracy       float64
+	MaxCombo       int32
+	Mods           int32
+	N300           int32
+	N100           int32
+	N50            int32
+	Nmiss          int32
+	Nkatu          int32
+	Ngeki          int32
+	Grade          string
+	Perfect        bool
+	Passed         bool
+	Status         int16
+	ClientFlags    int32
+	OnlineChecksum string
 }
 
 // Score status: 0 = failed, 1 = submitted, 2 = best for (user, map, mode).
@@ -82,6 +87,7 @@ func (q *Queries) CreateScore(ctx context.Context, arg CreateScoreParams) (Score
 		arg.Passed,
 		arg.Status,
 		arg.ClientFlags,
+		arg.OnlineChecksum,
 	)
 	var i Score
 	err := row.Scan(
@@ -106,6 +112,7 @@ func (q *Queries) CreateScore(ctx context.Context, arg CreateScoreParams) (Score
 		&i.Status,
 		&i.ClientFlags,
 		&i.PlayedAt,
+		&i.OnlineChecksum,
 	)
 	return i, err
 }
@@ -127,7 +134,7 @@ func (q *Queries) DemoteBestScores(ctx context.Context, arg DemoteBestScoresPara
 }
 
 const getBestScore = `-- name: GetBestScore :one
-SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at FROM scores
+SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at, online_checksum FROM scores
 WHERE user_id = $1 AND map_md5 = $2 AND mode = $3 AND status = 2
 ORDER BY id DESC LIMIT 1
 `
@@ -163,12 +170,13 @@ func (q *Queries) GetBestScore(ctx context.Context, arg GetBestScoreParams) (Sco
 		&i.Status,
 		&i.ClientFlags,
 		&i.PlayedAt,
+		&i.OnlineChecksum,
 	)
 	return i, err
 }
 
 const getScore = `-- name: GetScore :one
-SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at FROM scores WHERE id = $1
+SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at, online_checksum FROM scores WHERE id = $1
 `
 
 func (q *Queries) GetScore(ctx context.Context, id int64) (Score, error) {
@@ -196,6 +204,7 @@ func (q *Queries) GetScore(ctx context.Context, id int64) (Score, error) {
 		&i.Status,
 		&i.ClientFlags,
 		&i.PlayedAt,
+		&i.OnlineChecksum,
 	)
 	return i, err
 }
@@ -230,17 +239,17 @@ func (q *Queries) GetScoreRank(ctx context.Context, arg GetScoreRankParams) (int
 }
 
 const listMapLeaderboard = `-- name: ListMapLeaderboard :many
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, users.name AS user_name, users.country AS user_country
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.name AS user_name, users.country AS user_country
 FROM scores JOIN users ON users.id = scores.user_id
 WHERE scores.map_md5 = $1
   AND scores.mode = $2
   AND scores.status = 2
-  AND (users.privileges & 1) = 1
-  AND ($3::int IS NULL OR scores.mods = $3::int)
-  AND ($4::text IS NULL OR users.country = $4::text)
-  AND (NOT $5::bool
-       OR scores.user_id = $6::int
-       OR scores.user_id IN (SELECT friend_id FROM friendships WHERE friendships.user_id = $6::int))
+  AND ((users.privileges & 1) = 1 OR users.id = $3::int)
+  AND ($4::int IS NULL OR scores.mods = $4::int)
+  AND ($5::text IS NULL OR users.country = $5::text)
+  AND (NOT $6::bool
+       OR scores.user_id = $3::int
+       OR scores.user_id IN (SELECT friend_id FROM friendships WHERE friendships.user_id = $3::int))
 ORDER BY CASE WHEN $7::bool THEN scores.pp ELSE scores.score::double precision END DESC, scores.id
 LIMIT $8
 `
@@ -248,10 +257,10 @@ LIMIT $8
 type ListMapLeaderboardParams struct {
 	MapMd5      string
 	Mode        int16
+	ViewerID    int32
 	Mods        *int32
 	Country     *string
 	FriendsOnly bool
-	ViewerID    int32
 	OrderByPp   bool
 	MaxRows     int32
 }
@@ -268,10 +277,10 @@ func (q *Queries) ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboard
 	rows, err := q.db.Query(ctx, listMapLeaderboard,
 		arg.MapMd5,
 		arg.Mode,
+		arg.ViewerID,
 		arg.Mods,
 		arg.Country,
 		arg.FriendsOnly,
-		arg.ViewerID,
 		arg.OrderByPp,
 		arg.MaxRows,
 	)
@@ -304,6 +313,7 @@ func (q *Queries) ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboard
 			&i.Score.Status,
 			&i.Score.ClientFlags,
 			&i.Score.PlayedAt,
+			&i.Score.OnlineChecksum,
 			&i.UserName,
 			&i.UserCountry,
 		); err != nil {
@@ -318,9 +328,13 @@ func (q *Queries) ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboard
 }
 
 const listUserBestScores = `-- name: ListUserBestScores :many
-SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at FROM scores
-WHERE user_id = $1 AND mode = $2 AND status = 2
-ORDER BY pp DESC
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+WHERE scores.user_id = $1
+  AND scores.mode = $2
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3)
+ORDER BY scores.pp DESC
 LIMIT $3
 `
 
@@ -361,6 +375,7 @@ func (q *Queries) ListUserBestScores(ctx context.Context, arg ListUserBestScores
 			&i.Status,
 			&i.ClientFlags,
 			&i.PlayedAt,
+			&i.OnlineChecksum,
 		); err != nil {
 			return nil, err
 		}
@@ -370,6 +385,20 @@ func (q *Queries) ListUserBestScores(ctx context.Context, arg ListUserBestScores
 		return nil, err
 	}
 	return items, nil
+}
+
+const scoreExistsByChecksum = `-- name: ScoreExistsByChecksum :one
+SELECT EXISTS(
+    SELECT 1 FROM scores
+    WHERE online_checksum = $1 AND online_checksum <> ''
+)
+`
+
+func (q *Queries) ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error) {
+	row := q.db.QueryRow(ctx, scoreExistsByChecksum, onlineChecksum)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const updateScoreStatus = `-- name: UpdateScoreStatus :exec

@@ -20,6 +20,7 @@ type BanchoSession struct {
 	Longitude     float32
 	LastSeenAt    time.Time
 	CreatedAt     time.Time
+	Mode          int16
 }
 
 type Beatmap struct {
@@ -98,27 +99,28 @@ type Rating struct {
 }
 
 type Score struct {
-	ID          int64
-	MapMd5      string
-	UserID      int32
-	Mode        int16
-	Score       int64
-	Pp          float64
-	Accuracy    float64
-	MaxCombo    int32
-	Mods        int32
-	N300        int32
-	N100        int32
-	N50         int32
-	Nmiss       int32
-	Nkatu       int32
-	Ngeki       int32
-	Grade       string
-	Perfect     bool
-	Passed      bool
-	Status      int16
-	ClientFlags int32
-	PlayedAt    time.Time
+	ID             int64
+	MapMd5         string
+	UserID         int32
+	Mode           int16
+	Score          int64
+	Pp             float64
+	Accuracy       float64
+	MaxCombo       int32
+	Mods           int32
+	N300           int32
+	N100           int32
+	N50            int32
+	Nmiss          int32
+	Nkatu          int32
+	Ngeki          int32
+	Grade          string
+	Perfect        bool
+	Passed         bool
+	Status         int16
+	ClientFlags    int32
+	PlayedAt       time.Time
+	OnlineChecksum string
 }
 
 type User struct {

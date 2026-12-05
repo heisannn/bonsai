@@ -17,6 +17,7 @@ type Config struct {
 	LogLevel    slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat   string     // LOG_FORMAT: json or text
 
+	MirrorBeatmapURL  string // MIRROR_BEATMAP_URL
 	MirrorSearchURL   string // MIRROR_SEARCH_URL
 	MirrorDownloadURL string // MIRROR_DOWNLOAD_URL
 
@@ -40,6 +41,7 @@ func Default() Config {
 		DataDir:             "data",
 		LogLevel:            slog.LevelInfo,
 		LogFormat:           "json",
+		MirrorBeatmapURL:    "https://catboy.best/api/v2",
 		MirrorSearchURL:     "https://catboy.best/api/search",
 		MirrorDownloadURL:   "https://catboy.best/d",
 		OfficialOsuURL:      "https://osu.ppy.sh",
@@ -91,6 +93,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Sprintf("LOG_FORMAT: %q must be json or text", v))
 		}
 	}
+	str("MIRROR_BEATMAP_URL", &c.MirrorBeatmapURL)
 	str("MIRROR_SEARCH_URL", &c.MirrorSearchURL)
 	str("MIRROR_DOWNLOAD_URL", &c.MirrorDownloadURL)
 	str("OFFICIAL_OSU_URL", &c.OfficialOsuURL)

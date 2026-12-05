@@ -3,15 +3,23 @@
 -- name: CreateScore :one
 INSERT INTO scores (
     map_md5, user_id, mode, score, pp, accuracy, max_combo, mods,
-    n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags
+    n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags,
+    online_checksum
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
-    $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+    $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+    $20
 )
 RETURNING *;
 
 -- name: GetScore :one
 SELECT * FROM scores WHERE id = $1;
+
+-- name: ScoreExistsByChecksum :one
+SELECT EXISTS(
+    SELECT 1 FROM scores
+    WHERE online_checksum = $1 AND online_checksum <> ''
+);
 
 -- name: GetBestScore :one
 SELECT * FROM scores
@@ -33,7 +41,7 @@ FROM scores JOIN users ON users.id = scores.user_id
 WHERE scores.map_md5 = @map_md5
   AND scores.mode = @mode
   AND scores.status = 2
-  AND (users.privileges & 1) = 1
+  AND ((users.privileges & 1) = 1 OR users.id = @viewer_id::int)
   AND (sqlc.narg(mods)::int IS NULL OR scores.mods = sqlc.narg(mods)::int)
   AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text)
   AND (NOT @friends_only::bool
@@ -44,7 +52,8 @@ LIMIT @max_rows;
 
 -- name: CountMapLeaderboard :one
 SELECT count(*) FROM scores JOIN users ON users.id = scores.user_id
-WHERE scores.map_md5 = $1 AND scores.mode = $2 AND scores.status = 2 AND (users.privileges & 1) = 1;
+WHERE scores.map_md5 = @map_md5 AND scores.mode = @mode AND scores.status = 2
+  AND ((users.privileges & 1) = 1 OR users.id = @viewer_id::int);
 
 -- name: GetScoreRank :one
 -- 1-based position of a score among unrestricted best scores on the same map.
@@ -54,7 +63,11 @@ WHERE o.map_md5 = @map_md5 AND o.mode = @mode AND o.status = 2 AND (u.privileges
   AND CASE WHEN @order_by_pp::bool THEN o.pp > @pp::double precision ELSE o.score > @score::bigint END;
 
 -- name: ListUserBestScores :many
-SELECT * FROM scores
-WHERE user_id = $1 AND mode = $2 AND status = 2
-ORDER BY pp DESC
+SELECT scores.* FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+WHERE scores.user_id = $1
+  AND scores.mode = $2
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3)
+ORDER BY scores.pp DESC
 LIMIT @max_rows;

@@ -9,8 +9,11 @@ SELECT * FROM bancho_sessions WHERE token = $1;
 -- name: GetLatestSessionByUser :one
 SELECT * FROM bancho_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT 1;
 
--- name: TouchSession :exec
+-- name: TouchSession :execrows
 UPDATE bancho_sessions SET last_seen_at = now() WHERE token = $1;
+
+-- name: UpdateSessionMode :exec
+UPDATE bancho_sessions SET mode = $2, last_seen_at = now() WHERE token = $1;
 
 -- name: DeleteSession :exec
 DELETE FROM bancho_sessions WHERE token = $1;

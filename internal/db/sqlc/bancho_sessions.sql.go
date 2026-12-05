@@ -15,7 +15,7 @@ import (
 const createSession = `-- name: CreateSession :one
 INSERT INTO bancho_sessions (token, user_id, client_version, client_hash, country, latitude, longitude)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at
+RETURNING token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at, mode
 `
 
 type CreateSessionParams struct {
@@ -49,6 +49,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (B
 		&i.Longitude,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.Mode,
 	)
 	return i, err
 }
@@ -84,7 +85,7 @@ func (q *Queries) DeleteStaleSessions(ctx context.Context, before time.Time) (in
 }
 
 const getLatestSessionByUser = `-- name: GetLatestSessionByUser :one
-SELECT token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at FROM bancho_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT 1
+SELECT token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at, mode FROM bancho_sessions WHERE user_id = $1 ORDER BY last_seen_at DESC LIMIT 1
 `
 
 func (q *Queries) GetLatestSessionByUser(ctx context.Context, userID int32) (BanchoSession, error) {
@@ -100,12 +101,13 @@ func (q *Queries) GetLatestSessionByUser(ctx context.Context, userID int32) (Ban
 		&i.Longitude,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const getSession = `-- name: GetSession :one
-SELECT token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at FROM bancho_sessions WHERE token = $1
+SELECT token, user_id, client_version, client_hash, country, latitude, longitude, last_seen_at, created_at, mode FROM bancho_sessions WHERE token = $1
 `
 
 func (q *Queries) GetSession(ctx context.Context, token uuid.UUID) (BanchoSession, error) {
@@ -121,12 +123,13 @@ func (q *Queries) GetSession(ctx context.Context, token uuid.UUID) (BanchoSessio
 		&i.Longitude,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.Mode,
 	)
 	return i, err
 }
 
 const listOnlineSessions = `-- name: ListOnlineSessions :many
-SELECT bancho_sessions.token, bancho_sessions.user_id, bancho_sessions.client_version, bancho_sessions.client_hash, bancho_sessions.country, bancho_sessions.latitude, bancho_sessions.longitude, bancho_sessions.last_seen_at, bancho_sessions.created_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at
+SELECT bancho_sessions.token, bancho_sessions.user_id, bancho_sessions.client_version, bancho_sessions.client_hash, bancho_sessions.country, bancho_sessions.latitude, bancho_sessions.longitude, bancho_sessions.last_seen_at, bancho_sessions.created_at, bancho_sessions.mode, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at
 FROM bancho_sessions JOIN users ON users.id = bancho_sessions.user_id
 WHERE bancho_sessions.last_seen_at >= $1
 ORDER BY bancho_sessions.created_at
@@ -156,6 +159,7 @@ func (q *Queries) ListOnlineSessions(ctx context.Context, since time.Time) ([]Li
 			&i.BanchoSession.Longitude,
 			&i.BanchoSession.LastSeenAt,
 			&i.BanchoSession.CreatedAt,
+			&i.BanchoSession.Mode,
 			&i.User.ID,
 			&i.User.Name,
 			&i.User.SafeName,
@@ -177,11 +181,28 @@ func (q *Queries) ListOnlineSessions(ctx context.Context, since time.Time) ([]Li
 	return items, nil
 }
 
-const touchSession = `-- name: TouchSession :exec
+const touchSession = `-- name: TouchSession :execrows
 UPDATE bancho_sessions SET last_seen_at = now() WHERE token = $1
 `
 
-func (q *Queries) TouchSession(ctx context.Context, token uuid.UUID) error {
-	_, err := q.db.Exec(ctx, touchSession, token)
+func (q *Queries) TouchSession(ctx context.Context, token uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, touchSession, token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateSessionMode = `-- name: UpdateSessionMode :exec
+UPDATE bancho_sessions SET mode = $2, last_seen_at = now() WHERE token = $1
+`
+
+type UpdateSessionModeParams struct {
+	Token uuid.UUID
+	Mode  int16
+}
+
+func (q *Queries) UpdateSessionMode(ctx context.Context, arg UpdateSessionModeParams) error {
+	_, err := q.db.Exec(ctx, updateSessionMode, arg.Token, arg.Mode)
 	return err
 }

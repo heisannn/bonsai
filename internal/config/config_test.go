@@ -29,6 +29,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		"DATA_DIR":                     "/data",
 		"LOG_LEVEL":                    "debug",
 		"LOG_FORMAT":                   "text",
+		"MIRROR_BEATMAP_URL":           "https://m/api/v2",
 		"MIRROR_SEARCH_URL":            "https://m/search",
 		"MIRROR_DOWNLOAD_URL":          "https://m/d",
 		"OFFICIAL_OSU_URL":             "https://o",
@@ -46,7 +47,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	want := Config{
 		ListenAddr: ":9000", Domain: "example.com", DatabaseURL: "postgres://x", DataDir: "/data",
 		LogLevel: slog.LevelDebug, LogFormat: "text",
-		MirrorSearchURL: "https://m/search", MirrorDownloadURL: "https://m/d",
+		MirrorBeatmapURL: "https://m/api/v2", MirrorSearchURL: "https://m/search", MirrorDownloadURL: "https://m/d",
 		OfficialOsuURL: "https://o", OfficialBeatmapsURL: "https://b",
 		RedirectOsuURLs: false, DisallowIngameRegistration: true,
 		SeasonalBGs: []string{"https://a.png", "https://b.png"},

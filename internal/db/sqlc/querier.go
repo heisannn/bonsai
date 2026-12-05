@@ -66,9 +66,11 @@ type Querier interface {
 	MarkAllDirectMessagesRead(ctx context.Context, toID int32) error
 	MarkDirectMessagesRead(ctx context.Context, arg MarkDirectMessagesReadParams) error
 	RemoveFriend(ctx context.Context, arg RemoveFriendParams) error
-	TouchSession(ctx context.Context, token uuid.UUID) error
+	ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error)
+	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
 	UpdateBeatmapStatus(ctx context.Context, arg UpdateBeatmapStatusParams) error
 	UpdateScoreStatus(ctx context.Context, arg UpdateScoreStatusParams) error
+	UpdateSessionMode(ctx context.Context, arg UpdateSessionModeParams) error
 	UpdateUserCountry(ctx context.Context, arg UpdateUserCountryParams) error
 	UpdateUserPassword(ctx context.Context, arg UpdateUserPasswordParams) error
 	UpdateUserPrivileges(ctx context.Context, arg UpdateUserPrivilegesParams) error
