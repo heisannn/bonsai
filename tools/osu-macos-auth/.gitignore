@@ -1,0 +1,7 @@
+auth_stub.dll
+auth_stub.res
+test_load.exe
+ilpatch/bin/
+ilpatch/obj/
+__pycache__/
+*.pyc
