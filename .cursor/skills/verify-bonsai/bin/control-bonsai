@@ -1,0 +1,941 @@
+#!/usr/bin/env python3
+"""control-bonsai: isolated verification harness for bonsai (osu! stable private server).
+
+Drives an isolated Docker Compose instance of bonsai (all 5 services + Caddy + Postgres)
+without touching the user's running dev stack on port 8080 or osu-stable.app.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+COMPOSE_FILE = REPO_ROOT / "compose.yaml"
+RUN_BASE = Path("/tmp/bonsai-verify-run")
+EVIDENCE_BASE = Path("/tmp/bonsai-verify-evidence")
+SUBDOMAINS = ("c", "osu", "b", "a", "assets")
+SERVICES = ("postgres", "bancho", "osu", "beatmaps", "avatars", "assets", "proxy")
+
+# ---------------------------------------------------------------------------
+# Rijndael-256-CBC (32-byte block size) matching internal/osu/rijndael
+# ---------------------------------------------------------------------------
+
+def _xtime(b: int) -> int:
+    return ((b << 1) ^ (0x1B if (b & 0x80) else 0)) & 0xFF
+
+
+def _rotl8(x: int, n: int) -> int:
+    return ((x << n) | (x >> (8 - n))) & 0xFF
+
+
+def _build_sbox() -> list[int]:
+    sbox = [0] * 256
+    p, q = 1, 1
+    while True:
+        p = (p ^ (p << 1) ^ (0x1B if (p & 0x80) else 0)) & 0xFF
+        q ^= (q << 1) & 0xFF
+        q ^= (q << 2) & 0xFF
+        q ^= (q << 4) & 0xFF
+        if q & 0x80:
+            q ^= 0x09
+        q &= 0xFF
+        x = q ^ _rotl8(q, 1) ^ _rotl8(q, 2) ^ _rotl8(q, 3) ^ _rotl8(q, 4) ^ 0x63
+        sbox[p] = x & 0xFF
+        if p == 1:
+            break
+    sbox[0] = 0x63
+    return sbox
+
+
+_SBOX = _build_sbox()
+
+
+def _rijndael256_expand_key(key: bytes) -> list[list[int]]:
+    nk = len(key) // 4
+    nb = 8
+    nr = max(nk, nb) + 6  # 14 for 256-bit key and 256-bit block
+    total = nb * (nr + 1)
+    rk = [[0, 0, 0, 0] for _ in range(total)]
+    for i in range(nk):
+        rk[i] = list(key[4 * i : 4 * i + 4])
+    rcon = 1
+    for i in range(nk, total):
+        t = rk[i - 1][:]
+        if i % nk == 0:
+            t = [_SBOX[t[1]] ^ rcon, _SBOX[t[2]], _SBOX[t[3]], _SBOX[t[0]]]
+            rcon = _xtime(rcon)
+        elif nk > 6 and i % nk == 4:
+            t = [_SBOX[t[0]], _SBOX[t[1]], _SBOX[t[2]], _SBOX[t[3]]]
+        rk[i] = [rk[i - nk][j] ^ t[j] for j in range(4)]
+    return rk
+
+
+def _rijndael256_encrypt_block(block: bytearray, rk: list[list[int]], nr: int) -> None:
+    nb = 8
+    shifts = (0, 1, 3, 4)
+
+    def add_round_key(rnd: int) -> None:
+        base = rnd * nb
+        for col in range(nb):
+            w = rk[base + col]
+            off = 4 * col
+            block[off] ^= w[0]
+            block[off + 1] ^= w[1]
+            block[off + 2] ^= w[2]
+            block[off + 3] ^= w[3]
+
+    def sub_bytes() -> None:
+        for i in range(32):
+            block[i] = _SBOX[block[i]]
+
+    def shift_rows() -> None:
+        tmp = bytes(block)
+        for r in range(1, 4):
+            sh = shifts[r]
+            for col in range(nb):
+                src = (col + sh) % nb
+                block[4 * col + r] = tmp[4 * src + r]
+
+    def mix_columns() -> None:
+        for col in range(nb):
+            off = 4 * col
+            a0, a1, a2, a3 = block[off], block[off + 1], block[off + 2], block[off + 3]
+            block[off] = _xtime(a0) ^ _xtime(a1) ^ a1 ^ a2 ^ a3
+            block[off + 1] = a0 ^ _xtime(a1) ^ _xtime(a2) ^ a2 ^ a3
+            block[off + 2] = a0 ^ a1 ^ _xtime(a2) ^ _xtime(a3) ^ a3
+            block[off + 3] = _xtime(a0) ^ a0 ^ a1 ^ a2 ^ _xtime(a3)
+
+    add_round_key(0)
+    for rnd in range(1, nr):
+        sub_bytes()
+        shift_rows()
+        mix_columns()
+        add_round_key(rnd)
+    sub_bytes()
+    shift_rows()
+    add_round_key(nr)
+
+
+def rijndael256_encrypt_cbc(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
+    if len(key) not in (16, 24, 32):
+        raise ValueError(f"invalid key size: {len(key)}")
+    if len(iv) != 32:
+        raise ValueError(f"invalid iv size: {len(iv)}")
+    rk = _rijndael256_expand_key(key)
+    nr = max(len(key) // 4, 8) + 6
+    pad = 32 - (len(plaintext) % 32)
+    buf = bytearray(plaintext + bytes([pad]) * pad)
+    prev = iv
+    for off in range(0, len(buf), 32):
+        blk = bytearray(buf[off + i] ^ prev[i] for i in range(32))
+        _rijndael256_encrypt_block(blk, rk, nr)
+        buf[off : off + 32] = blk
+        prev = bytes(blk)
+    return bytes(buf)
+
+
+# ---------------------------------------------------------------------------
+# Bancho binary protocol codec (protocol version 19)
+# ---------------------------------------------------------------------------
+
+S2C_NAMES = {
+    5: "USER_ID",
+    7: "SEND_MESSAGE",
+    8: "PONG",
+    11: "USER_STATS",
+    12: "USER_LOGOUT",
+    24: "NOTIFICATION",
+    64: "CHANNEL_JOIN_SUCCESS",
+    65: "CHANNEL_INFO",
+    66: "CHANNEL_KICK",
+    67: "CHANNEL_AUTO_JOIN",
+    71: "PRIVILEGES",
+    72: "FRIENDS_LIST",
+    75: "PROTOCOL_VERSION",
+    76: "MAIN_MENU_ICON",
+    83: "USER_PRESENCE",
+    86: "RESTART",
+    89: "CHANNEL_INFO_END",
+    92: "SILENCE_END",
+    94: "USER_SILENCED",
+    100: "USER_DM_BLOCKED",
+    104: "ACCOUNT_RESTRICTED",
+}
+
+
+def encode_uleb128(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def encode_osu_str(s: str) -> bytes:
+    if not s:
+        return b"\x00"
+    raw = s.encode("utf-8")
+    return b"\x0b" + encode_uleb128(len(raw)) + raw
+
+
+def pack_packet(pkt_id: int, payload: bytes = b"") -> bytes:
+    return struct.pack("<HBI", pkt_id, 0, len(payload)) + payload
+
+
+def encode_client_packet(spec: str) -> bytes:
+    if spec == "ping":
+        return pack_packet(4)
+    if spec == "request_status_update":
+        return pack_packet(3)
+    if spec == "logout":
+        return pack_packet(2, struct.pack("<i", 0))
+    if spec.startswith("channel_join:"):
+        return pack_packet(63, encode_osu_str(spec.split(":", 1)[1]))
+    if spec.startswith("channel_part:"):
+        return pack_packet(78, encode_osu_str(spec.split(":", 1)[1]))
+    if spec.startswith("friend_add:"):
+        return pack_packet(73, struct.pack("<i", int(spec.split(":", 1)[1])))
+    if spec.startswith("friend_remove:"):
+        return pack_packet(74, struct.pack("<i", int(spec.split(":", 1)[1])))
+    if spec.startswith("public_msg:"):
+        _, channel, text = spec.split(":", 2)
+        payload = encode_osu_str("") + encode_osu_str(text) + encode_osu_str(channel) + struct.pack("<i", 0)
+        return pack_packet(1, payload)
+    if spec.startswith("private_msg:"):
+        _, recipient, text = spec.split(":", 2)
+        payload = encode_osu_str("") + encode_osu_str(text) + encode_osu_str(recipient) + struct.pack("<i", 0)
+        return pack_packet(25, payload)
+    if spec.startswith("change_action:"):
+        parts = spec.split(":", 6)
+        if len(parts) != 7:
+            raise ValueError("change_action requires action:mode:mods:map_md5:map_id:info_text")
+        _, action, mode, mods, map_md5, map_id, info_text = parts
+        payload = (
+            struct.pack("<B", int(action))
+            + encode_osu_str(info_text)
+            + encode_osu_str(map_md5)
+            + struct.pack("<IBi", int(mods), int(mode), int(map_id))
+        )
+        return pack_packet(0, payload)
+    raise ValueError(f"unknown client packet spec: {spec}")
+
+
+class _Reader:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.pos = 0
+
+    def _take(self, n: int) -> bytes:
+        if self.pos + n > len(self.data):
+            raise ValueError("unexpected EOF")
+        chunk = self.data[self.pos : self.pos + n]
+        self.pos += n
+        return chunk
+
+    def u8(self) -> int:
+        return struct.unpack("<B", self._take(1))[0]
+
+    def u16(self) -> int:
+        return struct.unpack("<H", self._take(2))[0]
+
+    def i32(self) -> int:
+        return struct.unpack("<i", self._take(4))[0]
+
+    def i64(self) -> int:
+        return struct.unpack("<q", self._take(8))[0]
+
+    def f32(self) -> float:
+        return struct.unpack("<f", self._take(4))[0]
+
+    def uleb128(self) -> int:
+        val, shift = 0, 0
+        while True:
+            b = self.u8()
+            val |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                return val
+            shift += 7
+
+    def string(self) -> str:
+        flag = self.u8()
+        if flag == 0x00:
+            return ""
+        if flag != 0x0B:
+            raise ValueError(f"bad string marker 0x{flag:02x}")
+        length = self.uleb128()
+        return self._take(length).decode("utf-8", errors="replace")
+
+    def i32_list(self) -> list[int]:
+        count = self.u16()
+        return [self.i32() for _ in range(count)]
+
+
+def decode_server_packets(body: bytes) -> list[dict[str, Any]]:
+    packets: list[dict[str, Any]] = []
+    pos = 0
+    while pos + 7 <= len(body):
+        pkt_id, _, length = struct.unpack_from("<HBI", body, pos)
+        pos += 7
+        payload = body[pos : pos + length]
+        pos += length
+        entry: dict[str, Any] = {
+            "id": pkt_id,
+            "name": S2C_NAMES.get(pkt_id, f"UNKNOWN_{pkt_id}"),
+        }
+        r = _Reader(payload)
+        try:
+            if pkt_id == 5:
+                entry["user_id"] = r.i32()
+            elif pkt_id == 7:
+                entry["sender"] = r.string()
+                entry["text"] = r.string()
+                entry["recipient"] = r.string()
+                entry["sender_id"] = r.i32()
+            elif pkt_id == 11:
+                entry["user_id"] = r.i32()
+                entry["action"] = r.u8()
+                entry["info_text"] = r.string()
+                entry["map_md5"] = r.string()
+                entry["mods"] = r.i32()
+                entry["mode"] = r.u8()
+                entry["map_id"] = r.i32()
+                entry["ranked_score"] = r.i64()
+                entry["accuracy"] = round(r.f32(), 6)
+                entry["play_count"] = r.i32()
+                entry["total_score"] = r.i64()
+                entry["rank"] = r.i32()
+                entry["pp"] = r.u16()
+            elif pkt_id == 12:
+                entry["user_id"] = r.i32()
+            elif pkt_id == 24:
+                entry["message"] = r.string()
+            elif pkt_id in (64, 66):
+                entry["channel"] = r.string()
+            elif pkt_id in (65, 67):
+                entry["channel"] = r.string()
+                entry["topic"] = r.string()
+                entry["player_count"] = r.u16()
+            elif pkt_id == 71:
+                entry["privileges"] = r.i32()
+            elif pkt_id == 72:
+                entry["friends"] = r.i32_list()
+            elif pkt_id == 75:
+                entry["version"] = r.i32()
+            elif pkt_id == 83:
+                entry["user_id"] = r.i32()
+                entry["username"] = r.string()
+                entry["utc_offset"] = r.u8() - 24
+                entry["country_code"] = r.u8()
+                priv_mode = r.u8()
+                entry["bancho_privileges"] = priv_mode & 0x1F
+                entry["mode"] = priv_mode >> 5
+                entry["longitude"] = round(r.f32(), 4)
+                entry["latitude"] = round(r.f32(), 4)
+                entry["rank"] = r.i32()
+            elif pkt_id == 86:
+                entry["ms"] = r.i32()
+            elif pkt_id == 92:
+                entry["seconds"] = r.i32()
+            elif pkt_id == 100:
+                entry["sender"] = r.string()
+                entry["text"] = r.string()
+                entry["recipient"] = r.string()
+                entry["sender_id"] = r.i32()
+            elif payload:
+                entry["raw_b64"] = base64.b64encode(payload).decode("ascii")
+        except Exception as exc:  # noqa: BLE001
+            entry["decode_error"] = str(exc)
+            entry["raw_b64"] = base64.b64encode(payload).decode("ascii")
+        packets.append(entry)
+    return packets
+
+
+# ---------------------------------------------------------------------------
+# Helpers: Docker, state, HTTP
+# ---------------------------------------------------------------------------
+
+
+def pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def git_rev() -> str:
+    res = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout.strip() if res.returncode == 0 else "unknown"
+
+
+def state_path(run_id: str) -> Path:
+    return RUN_BASE / run_id / "state.json"
+
+
+def load_state(run_id: str) -> dict[str, Any]:
+    p = state_path(run_id)
+    if not p.exists():
+        sys.exit(f"error: run state not found for run_id={run_id} ({p}). Run `control-bonsai launch --run-id {run_id}` first.")
+    return json.loads(p.read_text())
+
+
+def compose_cmd(project: str, extra_env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str]]:
+    env = os.environ.copy()
+    env.setdefault("DOMAIN", "localhost")
+    if extra_env:
+        env.update(extra_env)
+    return ["docker", "compose", "-p", project, "-f", str(COMPOSE_FILE)], env
+
+
+def http_request(
+    port: int,
+    host: str,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    req_headers = {"Host": host}
+    if headers:
+        req_headers.update(headers)
+    try:
+        conn.request(method, path, body=body, headers=req_headers)
+        resp = conn.getresponse()
+        raw = resp.read()
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, resp_headers, raw
+    finally:
+        conn.close()
+
+
+def encode_multipart(fields: list[tuple[str, str]], files: list[tuple[str, str, bytes, str]]) -> tuple[bytes, str]:
+    boundary = "----BonsaiVerify" + uuid.uuid4().hex
+    parts: list[bytes] = []
+    for k, v in fields:
+        parts.append(f"--{boundary}\r\n".encode())
+        parts.append(f'Content-Disposition: form-data; name="{k}"\r\n\r\n'.encode())
+        parts.append(v.encode("utf-8") + b"\r\n")
+    for k, filename, content, content_type in files:
+        parts.append(f"--{boundary}\r\n".encode())
+        parts.append(f'Content-Disposition: form-data; name="{k}"; filename="{filename}"\r\n'.encode())
+        parts.append(f"Content-Type: {content_type}\r\n\r\n".encode())
+        parts.append(content + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def write_evidence(out_path: str | None, payload: Any) -> None:
+    if not out_path:
+        return
+    p = Path(out_path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+
+
+def run_psql(project: str, query: str) -> str:
+    cmd, env = compose_cmd(project)
+    res = subprocess.run(
+        cmd + ["exec", "-T", "postgres", "psql", "-U", "bonsai", "-d", "bonsai", "-v", "ON_ERROR_STOP=1", "-At", "-F", "|", "-c", query],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"psql failed: {res.stderr.strip()}")
+    return res.stdout.strip()
+
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
+
+
+def cmd_launch(args: argparse.Namespace) -> None:
+    run_id = args.run_id or time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    project = f"bonsai-verify-{run_id}"
+    port = args.port or pick_free_port()
+    if port == 8080:
+        sys.exit("error: refusing to bind port 8080 (reserved for the user's dev bonsai stack). Pick an ephemeral port.")
+
+    run_dir = RUN_BASE / run_id
+    ev_dir = EVIDENCE_BASE / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    ev_dir.mkdir(parents=True, exist_ok=True)
+
+    cmd, env = compose_cmd(project, {"PROXY_PORT": str(port), "DOMAIN": "localhost"})
+    up_args = ["up", "-d", "--wait"]
+    if not args.no_build:
+        up_args.insert(2, "--build")
+
+    res = subprocess.run(cmd + up_args, env=env, capture_output=True, text=True)
+    if res.returncode != 0:
+        sys.stderr.write(res.stdout)
+        sys.stderr.write(res.stderr)
+        sys.exit(res.returncode)
+
+    # Wait until every subdomain answers 200 ok through Caddy proxy and migrations exist.
+    deadline = time.time() + 30
+    last_err = ""
+    while time.time() < deadline:
+        ok = True
+        for sub in SUBDOMAINS:
+            try:
+                status, _, body = http_request(port, f"{sub}.localhost", "GET", "/healthz")
+                if status != 200 or body.strip() != b"ok":
+                    ok = False
+                    last_err = f"{sub}.localhost/healthz -> {status} {body!r}"
+                    break
+            except Exception as exc:  # noqa: BLE001
+                ok = False
+                last_err = f"{sub}.localhost/healthz -> {exc}"
+                break
+        if ok:
+            try:
+                migs = run_psql(project, "SELECT version FROM schema_migrations ORDER BY version;")
+                if "000001_init" in migs and "000002_fixes" in migs:
+                    break
+                last_err = f"migrations not ready: {migs!r}"
+            except Exception as exc:  # noqa: BLE001
+                last_err = str(exc)
+        time.sleep(0.5)
+    else:
+        sys.exit(f"error: bonsai did not become ready in time ({last_err})")
+
+    state = {
+        "run_id": run_id,
+        "project": project,
+        "port": port,
+        "domain": "localhost",
+        "base_url": f"http://127.0.0.1:{port}",
+        "evidence_dir": str(ev_dir),
+        "git_rev": git_rev(),
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    state_path(run_id).write_text(json.dumps(state, indent=2) + "\n")
+    print(json.dumps(state, indent=2))
+
+
+def cmd_doctor(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    project = st["project"]
+    port = st["port"]
+    report: dict[str, Any] = {
+        "run_id": st["run_id"],
+        "project": project,
+        "port": port,
+        "git_rev_launched": st["git_rev"],
+        "git_rev_current": git_rev(),
+        "containers": {},
+        "healthz": {},
+        "migrations": [],
+        "ok": True,
+        "errors": [],
+    }
+
+    cmd, env = compose_cmd(project, {"PROXY_PORT": str(port), "DOMAIN": "localhost"})
+    res = subprocess.run(cmd + ["ps", "--format", "json"], env=env, capture_output=True, text=True)
+    if res.returncode != 0:
+        report["ok"] = False
+        report["errors"].append(f"docker compose ps failed: {res.stderr.strip()}")
+    else:
+        for line in res.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            item = json.loads(line)
+            svc = item.get("Service", "")
+            report["containers"][svc] = {
+                "state": item.get("State"),
+                "health": item.get("Health"),
+                "publishers": item.get("Publishers"),
+            }
+        for svc in SERVICES:
+            info = report["containers"].get(svc)
+            if not info or info.get("state") != "running":
+                report["ok"] = False
+                report["errors"].append(f"service {svc} is not running")
+            elif svc != "proxy" and info.get("health") != "healthy":
+                report["ok"] = False
+                report["errors"].append(f"service {svc} health is {info.get('health')!r}")
+
+    for sub in SUBDOMAINS:
+        try:
+            status, _, body = http_request(port, f"{sub}.localhost", "GET", "/healthz")
+            report["healthz"][sub] = {"status": status, "body": body.decode("utf-8", errors="replace")}
+            if status != 200 or body.strip() != b"ok":
+                report["ok"] = False
+                report["errors"].append(f"{sub}.localhost/healthz returned {status}")
+        except Exception as exc:  # noqa: BLE001
+            report["healthz"][sub] = {"error": str(exc)}
+            report["ok"] = False
+            report["errors"].append(f"{sub}.localhost/healthz error: {exc}")
+
+    try:
+        migs = run_psql(project, "SELECT version FROM schema_migrations ORDER BY version;")
+        report["migrations"] = [m for m in migs.splitlines() if m]
+        if "000001_init" not in report["migrations"] or "000002_fixes" not in report["migrations"]:
+            report["ok"] = False
+            report["errors"].append("missing required schema migrations")
+    except Exception as exc:  # noqa: BLE001
+        report["ok"] = False
+        report["errors"].append(f"db check failed: {exc}")
+
+    if report["git_rev_launched"] != report["git_rev_current"]:
+        report["ok"] = False
+        report["errors"].append(
+            f"repo revision drifted: launched={report['git_rev_launched']} current={report['git_rev_current']}"
+        )
+
+    write_evidence(args.out, report)
+    print(json.dumps(report, indent=2))
+    if not report["ok"]:
+        sys.exit(1)
+
+
+def cmd_seed(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    project = st["project"]
+    sql = """
+    INSERT INTO beatmapsets (id, artist, title, creator, status, has_video)
+    VALUES (1001, 'Test Artist', 'Test Song', 'Test Mapper', 2, FALSE)
+    ON CONFLICT (id) DO NOTHING;
+
+    INSERT INTO beatmaps (id, set_id, md5, filename, version, mode, status, cs, od, ar, hp, stars, bpm, length_sec)
+    VALUES (2001, 1001, '0123456789abcdef0123456789abcdef', 'Test Artist - Test Song (Test Mapper) [Normal].osu', 'Normal', 0, 2, 4.0, 7.0, 8.5, 5.0, 3.5, 180.0, 120)
+    ON CONFLICT (id) DO NOTHING;
+    """
+    run_psql(project, sql)
+    seeded: dict[str, Any] = {
+        "beatmapset_id": 1001,
+        "beatmap_id": 2001,
+        "beatmap_md5": "0123456789abcdef0123456789abcdef",
+        "filename": "Test Artist - Test Song (Test Mapper) [Normal].osu",
+        "status": 2,
+    }
+    if args.static_fixtures:
+        # 1x1 valid PNG (67 bytes) for avatar and medal fixtures in isolated bonsai_data volume.
+        png_1x1 = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII="
+        )
+        b64 = base64.b64encode(png_1x1).decode("ascii")
+        cmd, env = compose_cmd(project)
+        script = (
+            "mkdir -p /data/avatars /data/assets/medals/client && "
+            f"printf '%s' '{b64}' | base64 -d > /data/avatars/default.jpg && "
+            f"printf '%s' '{b64}' | base64 -d > /data/assets/medals/client/osu-skill-pass-1.png"
+        )
+        res = subprocess.run(cmd + ["exec", "-T", "osu", "sh", "-c", script], env=env, capture_output=True, text=True)
+        if res.returncode != 0:
+            sys.exit(f"error: failed seeding static fixtures: {res.stderr.strip()}")
+        seeded["static_fixtures"] = [
+            "/data/avatars/default.jpg",
+            "/data/assets/medals/client/osu-skill-pass-1.png",
+        ]
+    print(json.dumps(seeded, indent=2))
+
+
+def cmd_http(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    host = f"{args.host}.{st['domain']}"
+    headers: dict[str, str] = {}
+    for h in args.header or []:
+        k, v = h.split(":", 1)
+        headers[k.strip()] = v.strip()
+
+    body: bytes | None = None
+    if args.file:
+        fields: list[tuple[str, str]] = []
+        for f in args.form or []:
+            k, v = f.split("=", 1)
+            fields.append((k, v))
+        files: list[tuple[str, str, bytes, str]] = []
+        for f in args.file:
+            k, path_str = f.split("=", 1)
+            p = Path(path_str.lstrip("@"))
+            files.append((k, p.name, p.read_bytes(), "application/octet-stream"))
+        body, ct = encode_multipart(fields, files)
+        headers["Content-Type"] = ct
+    elif args.form:
+        pairs = [tuple(f.split("=", 1)) for f in args.form]
+        body = urllib.parse.urlencode(pairs).encode("utf-8")
+        headers.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    elif args.data is not None:
+        body = args.data.encode("utf-8")
+
+    status, resp_headers, raw = http_request(st["port"], host, args.method.upper(), args.path, headers, body)
+    result: dict[str, Any] = {
+        "request": {"method": args.method.upper(), "host": host, "path": args.path},
+        "status": status,
+        "headers": resp_headers,
+        "body_bytes": len(raw),
+    }
+    try:
+        result["body"] = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        result["body_b64"] = base64.b64encode(raw).decode("ascii")
+    write_evidence(args.out, result)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+def cmd_bancho_login(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    pw_md5 = args.password if args.raw_md5 else hashlib.md5(args.password.encode("utf-8")).hexdigest()
+    hashes = "a" * 32 + ":runningunderwine:" + "b" * 32 + ":" + "c" * 32 + ":" + "d" * 32 + ":"
+    login_body = f"{args.user}\n{pw_md5}\n{args.version}|{args.utc_offset}|0|{hashes}|0\n".encode("utf-8")
+    headers = {"User-Agent": "osu!"}
+    if args.country:
+        headers["X-Country-Code"] = args.country
+        headers["X-Latitude"] = "35.6762"
+        headers["X-Longitude"] = "139.6503"
+    status, resp_headers, raw = http_request(st["port"], f"c.{st['domain']}", "POST", "/", headers, login_body)
+    result = {
+        "request": {"user": args.user, "version": args.version},
+        "status": status,
+        "cho_token": resp_headers.get("cho-token"),
+        "process_time": resp_headers.get("process-time"),
+        "packets": decode_server_packets(raw),
+    }
+    write_evidence(args.out, result)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+def cmd_bancho_poll(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    payload = b"".join(encode_client_packet(spec) for spec in (args.send or []))
+    headers = {"User-Agent": "osu!", "osu-token": args.token}
+    status, resp_headers, raw = http_request(st["port"], f"c.{st['domain']}", "POST", "/", headers, payload)
+    result = {
+        "request": {"token": args.token, "sent": args.send or []},
+        "status": status,
+        "process_time": resp_headers.get("process-time"),
+        "packets": decode_server_packets(raw),
+    }
+    write_evidence(args.out, result)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+def cmd_submit_score(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    pw_md5 = hashlib.md5(args.password.encode("utf-8")).hexdigest()
+    checksum = args.checksum or uuid.uuid4().hex
+    passed_str = "False" if args.failed else "True"
+    perfect_str = "True" if args.perfect else "False"
+    score_plain = ":".join(
+        [
+            args.map_md5,
+            args.user,
+            checksum,
+            str(args.n300),
+            str(args.n100),
+            str(args.n50),
+            str(args.ngeki),
+            str(args.nkatu),
+            str(args.nmiss),
+            str(args.score),
+            str(args.max_combo),
+            perfect_str,
+            args.grade,
+            str(args.mods),
+            passed_str,
+            str(args.mode),
+            "260101000000",
+            f"b{args.osuver}",
+        ]
+    ).encode("utf-8")
+
+    key = ("osu!-scoreburgr---------" + args.osuver).encode("utf-8")
+    iv = os.urandom(32)
+    enc_score = base64.b64encode(rijndael256_encrypt_cbc(key, iv, score_plain)).decode("ascii")
+    enc_s = base64.b64encode(rijndael256_encrypt_cbc(key, iv, b"client-hash-stub")).decode("ascii")
+    iv_b64 = base64.b64encode(iv).decode("ascii")
+
+    fields = [
+        ("score", enc_score),
+        ("iv", iv_b64),
+        ("s", enc_s),
+        ("pass", pw_md5),
+        ("osuver", args.osuver),
+        ("bmk", args.map_md5),
+        ("st", "60000"),
+        ("ft", "10000"),
+        ("x", "0"),
+    ]
+    replay = b"OSR\x00" + bytes(range(max(0, args.replay_bytes - 4)))[: max(0, args.replay_bytes - 4)]
+    if len(replay) < args.replay_bytes:
+        replay += b"\x00" * (args.replay_bytes - len(replay))
+    files = [("score", "replay.osr", replay, "application/octet-stream")]
+
+    body, ct = encode_multipart(fields, files)
+    headers = {"Content-Type": ct, "token": "verify-token"}
+    status, resp_headers, raw = http_request(
+        st["port"], f"osu.{st['domain']}", "POST", "/web/osu-submit-modular-selector.php", headers, body
+    )
+    result = {
+        "request": {
+            "user": args.user,
+            "map_md5": args.map_md5,
+            "score": args.score,
+            "grade": args.grade,
+            "passed": not args.failed,
+            "checksum": checksum,
+            "replay_bytes": len(replay),
+        },
+        "status": status,
+        "headers": resp_headers,
+        "body": raw.decode("utf-8", errors="replace"),
+    }
+    write_evidence(args.out, result)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+def cmd_sql(args: argparse.Namespace) -> None:
+    st = load_state(args.run_id)
+    out = run_psql(st["project"], args.query)
+    if args.out:
+        write_evidence(args.out, {"query": args.query, "rows": out.splitlines() if out else []})
+    print(out)
+
+
+def cmd_cleanup(args: argparse.Namespace) -> None:
+    run_id = args.run_id
+    project = f"bonsai-verify-{run_id}"
+    cmd, env = compose_cmd(project)
+    res = subprocess.run(cmd + ["down", "-v", "--remove-orphans"], env=env, capture_output=True, text=True)
+    run_dir = RUN_BASE / run_id
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
+    ev_dir = EVIDENCE_BASE / run_id
+    summary = {
+        "run_id": run_id,
+        "project": project,
+        "compose_down_rc": res.returncode,
+        "run_dir_removed": not run_dir.exists(),
+        "evidence_dir_preserved": ev_dir.exists(),
+        "evidence_dir": str(ev_dir),
+    }
+    print(json.dumps(summary, indent=2))
+    if res.returncode != 0:
+        sys.stderr.write(res.stderr)
+        sys.exit(res.returncode)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="control-bonsai")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_launch = sub.add_parser("launch", help="Start isolated bonsai stack")
+    p_launch.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_launch.add_argument("--port", type=int, default=None)
+    p_launch.add_argument("--no-build", action="store_true")
+    p_launch.set_defaults(func=cmd_launch)
+
+    p_doc = sub.add_parser("doctor", help="Read-only health check for a verification run")
+    p_doc.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_doc.add_argument("--out")
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_seed = sub.add_parser("seed", help="Seed ranked beatmapset/beatmap (and optional static fixtures)")
+    p_seed.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_seed.add_argument("--static-fixtures", action="store_true")
+    p_seed.set_defaults(func=cmd_seed)
+
+    p_http = sub.add_parser("http", help="Send HTTP request to a bonsai subdomain")
+    p_http.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_http.add_argument("--host", required=True, choices=SUBDOMAINS)
+    p_http.add_argument("--method", default="GET")
+    p_http.add_argument("--path", required=True)
+    p_http.add_argument("--header", action="append")
+    p_http.add_argument("--form", action="append")
+    p_http.add_argument("--file", action="append")
+    p_http.add_argument("--data")
+    p_http.add_argument("--out")
+    p_http.set_defaults(func=cmd_http)
+
+    p_login = sub.add_parser("bancho-login", help="Log in to Bancho (POST / on c.localhost)")
+    p_login.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_login.add_argument("--user", required=True)
+    p_login.add_argument("--password", required=True)
+    p_login.add_argument("--raw-md5", action="store_true")
+    p_login.add_argument("--version", default="b20250101")
+    p_login.add_argument("--utc-offset", type=int, default=9)
+    p_login.add_argument("--country", default="JP")
+    p_login.add_argument("--out")
+    p_login.set_defaults(func=cmd_bancho_login)
+
+    p_poll = sub.add_parser("bancho-poll", help="Send/receive Bancho packets (POST / with osu-token)")
+    p_poll.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_poll.add_argument("--token", required=True)
+    p_poll.add_argument("--send", action="append")
+    p_poll.add_argument("--out")
+    p_poll.set_defaults(func=cmd_bancho_poll)
+
+    p_score = sub.add_parser("submit-score", help="Submit Rijndael-256-CBC encrypted score + replay")
+    p_score.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_score.add_argument("--user", required=True)
+    p_score.add_argument("--password", required=True)
+    p_score.add_argument("--map-md5", required=True)
+    p_score.add_argument("--score", type=int, default=100000)
+    p_score.add_argument("--n300", type=int, default=100)
+    p_score.add_argument("--n100", type=int, default=5)
+    p_score.add_argument("--n50", type=int, default=0)
+    p_score.add_argument("--ngeki", type=int, default=20)
+    p_score.add_argument("--nkatu", type=int, default=2)
+    p_score.add_argument("--nmiss", type=int, default=0)
+    p_score.add_argument("--max-combo", type=int, default=105)
+    p_score.add_argument("--perfect", action="store_true")
+    p_score.add_argument("--grade", default="S")
+    p_score.add_argument("--mods", type=int, default=0)
+    p_score.add_argument("--mode", type=int, default=0)
+    p_score.add_argument("--failed", action="store_true")
+    p_score.add_argument("--osuver", default="20250101")
+    p_score.add_argument("--checksum")
+    p_score.add_argument("--replay-bytes", type=int, default=64)
+    p_score.add_argument("--out")
+    p_score.set_defaults(func=cmd_submit_score)
+
+    p_sql = sub.add_parser("sql", help="Run SQL against the isolated postgres container")
+    p_sql.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_sql.add_argument("--out")
+    p_sql.add_argument("query")
+    p_sql.set_defaults(func=cmd_sql)
+
+    p_clean = sub.add_parser("cleanup", help="Tear down isolated stack and scratch state (preserves evidence)")
+    p_clean.add_argument("--run-id", default=os.environ.get("BONSAI_VERIFY_RUN_ID"), required=not os.environ.get("BONSAI_VERIFY_RUN_ID"))
+    p_clean.set_defaults(func=cmd_cleanup)
+
+    return p
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
