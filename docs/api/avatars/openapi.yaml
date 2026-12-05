@@ -1,0 +1,137 @@
+openapi: 3.0.3
+info:
+  title: bancho.py a.* ドメイン（アバター画像）
+  version: 1.0.0
+  description: |
+    osu! stable クライアントが `a.{domain}`（公式では `a.ppy.sh`）に送るリクエストの仕様です。
+    プレイヤーのアバター画像を取得するために使われます。
+
+    ## bancho.py での実装
+    `a.*` は **bancho.py のアプリケーションでは処理しません**（`init_api.py` に `a.*` 用のルーターはありません）。
+    リバースプロキシが `{DATA_DIRECTORY}/avatars` ディレクトリを静的ファイルとして配信します。
+    設定は `ext/nginx.conf.example` と `ext/Caddyfile` にあります。
+
+    ### nginx（`ext/nginx.conf.example`）
+    ```nginx
+    location / {
+        root ${DATA_DIRECTORY}/avatars;
+        try_files $uri $uri.png $uri.jpg $uri.gif $uri.jpeg $uri.jfif /default.jpg = 404;
+    }
+    ```
+
+    ### Caddy（`ext/Caddyfile`）
+    ```caddy
+    root * {$DATA_DIRECTORY}/avatars
+    try_files {path} {file.base}.png {file.base}.jpg {file.base}.gif {file.base}.jpeg {file.base}.jfif default.jpg =404
+    ```
+    Caddy の設定には `file_server` ディレクティブがありません。`try_files` はパスを書き換えるだけなので、
+    この設定のままでは画像を返すハンドラが無く、空の 200 レスポンスになる可能性があります。
+    Caddy を使う場合は `file_server` を追加してください。
+
+    ## ファイルの探索順
+    `GET /{user_id}` に対して、次の順にファイルを探し、最初に見つかったものを返します。
+    1. `{user_id}`（拡張子なし。リクエストのパスそのもの）
+    2. `{user_id}.png`
+    3. `{user_id}.jpg`
+    4. `{user_id}.gif`
+    5. `{user_id}.jpeg`
+    6. `{user_id}.jfif`
+    7. `default.jpg`（既定のアバター）
+    8. どれも無ければ 404
+
+    `default.jpg` は、bancho.py の起動時に `.data/avatars/default.jpg` が無ければダウンロードされます
+    （`app/utils.py` の `DEFAULT_AVATAR_PATH` と `download_default_avatar`）。そのため、通常は存在しないユーザー ID でも
+    404 ではなく既定のアバターが返ります。
+
+    なお、bancho.py がダウンロードする `default.jpg` の中身は実際には **PNG** です。
+    リバースプロキシは拡張子で `Content-Type` を決めるため、nginx は PNG のバイト列を `image/jpeg` として返します。
+
+    nginx の設定は `= 404` と `=` と `404` の間に空白があります。nginx はこれを
+    「`=` というファイル」と「フォールバック URI `404`」と解釈するため、厳密には `=404` と同じ動作にはなりません。
+    ただし `/default.jpg` が存在する限り、この違いは表に出ません。
+
+    ## アバターのアップロード
+    アップロードは `api.{domain}` の `PUT /v2/players/{id}/avatar` で行います（osu! stable クライアントは使いません）。
+    `app/services/avatars.py` は PNG なら `{user_id}.png`、JPEG なら `{user_id}.jpeg` として保存し、
+    他の拡張子の古いファイルを削除します。上の探索順で古い画像が優先されないようにするためです。
+
+    ## Content-Type
+    レスポンスの `Content-Type` は、配信するファイルの拡張子からリバースプロキシが決めます
+    （`.png` → `image/png`、`.jpg`/`.jpeg` → `image/jpeg`、`.gif` → `image/gif`）。
+    `.jfif` は MIME タイプの対応表に無いことが多く、その場合は既定値
+    （nginx なら `default_type` の値、多くは `application/octet-stream`）になります。
+    ファイルの中身は見ないため、拡張子と中身の形式が一致しているとは限りません。
+servers:
+  - url: https://a.{domain}
+    description: プライベートサーバー（`-devserver {domain}` で接続した場合）
+    variables:
+      domain:
+        default: ppy.sh
+        description: サーバーのベースドメイン（bancho.py の環境変数 `DOMAIN`）
+tags:
+  - name: Avatars
+    description: プレイヤーのアバター画像
+paths:
+  /{user_id}:
+    get:
+      tags: [Avatars]
+      operationId: getAvatar
+      summary: プレイヤーのアバター画像を取得する
+      description: |
+        ユーザー ID に対応するアバター画像を返します。
+        osu! stable クライアントは、ユーザーパネルやスコアボード、チャットなどで
+        `https://a.{domain}/{user_id}` を要求します。拡張子は付けません。
+
+        `{user_id}`（拡張子なし。パスそのもの）→ `{user_id}.png` → `{user_id}.jpg` → `{user_id}.gif` →
+        `{user_id}.jpeg` → `{user_id}.jfif` → `default.jpg` の順に探し、最初に見つかったものを返します。
+        `default.jpg` も無ければ 404 です。
+
+        クライアントは、URL の末尾にキャッシュ回避用のクエリ文字列（例: `?1700000000`）を
+        付けることがあります。ファイルの探索ではクエリ文字列は無視されます。
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: |
+            プレイヤーのユーザー ID です。実際には任意の文字列がそのままファイル名として使われるため、
+            `default.jpg` や `3.png` のように拡張子付きで直接指定することもできます。
+          schema:
+            type: string
+          examples:
+            user:
+              summary: ユーザー ID
+              value: '1001'
+            bot:
+              summary: ボット（bancho.py の BOT は ID 1）
+              value: '1'
+      responses:
+        '200':
+          description: |
+            アバター画像です。該当ユーザーの画像が無いときは、既定の `default.jpg` が同じく 200 で返ります
+            （bancho.py が用意する `default.jpg` は中身が PNG ですが、nginx では `image/jpeg` として返ります）。
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/gif:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+              example: ''
+        '404':
+          description: |
+            該当ユーザーの画像も `default.jpg` も見つからない場合です。
+            本文はリバースプロキシ既定のエラーページです。
+          content:
+            text/html:
+              schema:
+                type: string

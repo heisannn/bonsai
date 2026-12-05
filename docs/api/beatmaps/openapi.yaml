@@ -1,0 +1,144 @@
+openapi: 3.0.3
+info:
+  title: bancho.py b.* ドメイン（譜面の静的リソース）
+  version: 1.0.0
+  description: |
+    osu! stable クライアントが `b.{domain}`（公式では `b.ppy.sh`）に送るリクエストの仕様です。
+    譜面セットのサムネイル画像やプレビュー音声などの静的リソースを取得するために使われます。
+
+    ## bancho.py での実装
+    - 実装は `app/api/domains/map.py` です。`app/api/init_api.py` で `b.ppy.sh` と `b.{DOMAIN}` の
+      Host ヘッダに対してこのルーターが割り当てられています。
+    - ルートは `GET /{file_path:path}` の 1 本だけです。どんなパスでも、
+      **`301 Moved Permanently` で `https://b.ppy.sh{パス}` へリダイレクト**します。
+      ファイルを自前で配信することはありません。
+    - リダイレクト先の URL は ASGI スコープの `path` から組み立てるため、
+      **クエリ文字列は引き継がれません**。
+    - レスポンス本文は空です。
+    - 登録されているのは `GET` だけです。`HEAD` や `POST` などは FastAPI により `405 Method Not Allowed` になります。
+    - リダイレクト先のパスは、ASGI スコープの（パーセントデコード済みの）`path` を使います。
+      `RedirectResponse` が `Location` を組み立てるときに URL を再エスケープするため、
+      元のリクエストのエスケープ表記（大文字・小文字や、エスケープ不要な文字の扱い）とは一致しないことがあります。
+
+    ## リダイレクト先 `https://b.ppy.sh`
+    リダイレクト先の公式サーバー `https://b.ppy.sh` は、301 を返すのではなく実際のファイルを配信します。
+    そのため、この仕様の `servers` には含めていません（このドキュメントは `b.{domain}` 側の挙動を記述しています）。
+
+    ## リバースプロキシ
+    `ext/nginx.conf.example` と `ext/Caddyfile` では、`b.{DOMAIN}` は `c.*` や `osu.*` と同じく
+    アプリケーション（`127.0.0.1:{APP_PORT}`）へプロキシされます。
+    アプリケーション側は Host ヘッダを見てルーターを選ぶため、プロキシは元の Host ヘッダを
+    そのまま転送する必要があります。
+
+    ## ここに載せているパス
+    実装上はすべてのパスが同じ扱いですが、クライアントがよく使うパスを個別に記載しています。
+    これら以外のパスも、最後の `/{file_path}` と同じ動作になります。
+servers:
+  - url: https://b.{domain}
+    description: プライベートサーバー（`-devserver {domain}` で接続した場合）
+    variables:
+      domain:
+        default: ppy.sh
+        description: サーバーのベースドメイン（bancho.py の環境変数 `DOMAIN`）
+tags:
+  - name: Beatmaps
+    description: 譜面セットのサムネイルやプレビュー音声など
+paths:
+  /thumb/{thumbnail_file}:
+    get:
+      tags: [Beatmaps]
+      operationId: getBeatmapsetThumbnail
+      summary: 譜面セットのサムネイル画像を取得する
+      description: |
+        曲選択画面や osu!direct の一覧で表示する、譜面セットのサムネイル画像です。
+
+        クライアントが使うファイル名は次の 2 種類です。
+        - `{set_id}.jpg`: 通常サイズのサムネイル
+        - `{set_id}l.jpg`: 大きいサイズのサムネイル（`l` は large の意味）
+
+        bancho.py は常に `https://b.ppy.sh/thumb/{thumbnail_file}` へ 301 でリダイレクトします。
+      parameters:
+        - name: thumbnail_file
+          in: path
+          required: true
+          description: '`{set_id}.jpg` または `{set_id}l.jpg` 形式のファイル名'
+          schema:
+            type: string
+            pattern: '^[0-9]+l?\.jpg$'
+          examples:
+            normal:
+              summary: 通常サイズ
+              value: 39804.jpg
+            large:
+              summary: 大きいサイズ
+              value: 39804l.jpg
+      responses:
+        '301':
+          $ref: '#/components/responses/RedirectToOfficial'
+  /preview/{preview_file}:
+    get:
+      tags: [Beatmaps]
+      operationId: getBeatmapsetPreview
+      summary: 譜面セットのプレビュー音声を取得する
+      description: |
+        osu!direct などで再生する、譜面セットのプレビュー音声（MP3）です。
+        ファイル名は `{set_id}.mp3` です。
+
+        bancho.py は常に `https://b.ppy.sh/preview/{preview_file}` へ 301 でリダイレクトします。
+      parameters:
+        - name: preview_file
+          in: path
+          required: true
+          description: '`{set_id}.mp3` 形式のファイル名'
+          schema:
+            type: string
+            pattern: '^[0-9]+\.mp3$'
+          example: 39804.mp3
+      responses:
+        '301':
+          $ref: '#/components/responses/RedirectToOfficial'
+  /{file_path}:
+    get:
+      tags: [Beatmaps]
+      operationId: redirectAnyBeatmapResource
+      summary: 任意のパスを公式サーバーへリダイレクトする
+      description: |
+        bancho.py の実際のルート（`GET /{file_path:path}`）です。
+        `file_path` は `/` を含む任意のパスに一致します（OpenAPI 3.0 では `/` を含むパスパラメータを
+        表現できないため、ここでは 1 セグメントとして記載しています）。
+
+        どのパスでも `https://b.ppy.sh/{file_path}` へ 301 でリダイレクトします。
+        クエリ文字列は破棄されます。
+      parameters:
+        - name: file_path
+          in: path
+          required: true
+          description: 任意のパス。実装上は `/` を含む複数セグメントにも一致します。
+          schema:
+            type: string
+          example: thumb/39804l.jpg
+      responses:
+        '301':
+          $ref: '#/components/responses/RedirectToOfficial'
+components:
+  headers:
+    Location:
+      description: リダイレクト先。`https://b.ppy.sh` に元のリクエストのパスを付けたもの（クエリ文字列は含まない）。
+      schema:
+        type: string
+        format: uri
+      example: https://b.ppy.sh/thumb/39804l.jpg
+    ProcessTime:
+      description: bancho.py の `MetricsMiddleware` が付ける処理時間です。単位はミリ秒で、単位なしの小数を文字列にしたものです。
+      schema:
+        type: string
+      example: '0.421337'
+  responses:
+    RedirectToOfficial:
+      description: |
+        公式サーバー `b.ppy.sh` の同じパスへの恒久リダイレクトです。本文は空です。
+      headers:
+        Location:
+          $ref: '#/components/headers/Location'
+        process-time:
+          $ref: '#/components/headers/ProcessTime'

@@ -1,0 +1,172 @@
+# /web/osu-osz2-getscores.php
+getScores:
+  get:
+    tags: [Leaderboards]
+    operationId: getScores
+    summary: 譜面のリーダーボードを取得する
+    description: |
+      曲選択画面（またはエディタの曲選択画面）で、譜面のリーダーボードを取得します。
+
+      **認証:** クエリの `us` + `ha`
+
+      **モードの補正**
+      - mods に RELAX（128）があるとき: mania 以外なら mode +4（RX モード）。mania なら RELAX を外します。
+      - **そうでなく（`elif`）** mods に AUTOPILOT（8192）があるとき: osu! なら mode +8（AP モード）。それ以外なら AP を外します。
+      - RX と AP の両方があるときは **RX だけ** を適用し、AP は見ません（スコア送信では逆に AP が優先される点に注意）。
+      - RX/AP のモードでは、並び順とスコア欄の値が **pp** になります。
+
+      **成功時の形式**
+
+      ```
+      {ranked_status}|false|{beatmap_id}|{beatmap_set_id}|{num_scores}|0|
+      0
+      {Artist} - {Title} [{Version}]
+      {平均評価}
+      {自己ベストの行、または空行}
+      {スコア行 1}
+      {スコア行 2}
+      ...
+      ```
+
+      - 1 行目の `false` は「サーバーが osz2 を持っているか」、最後の `0|` は Featured Artist のトラック ID（0）とライセンス文（空）です。
+      - 2 行目の `0` は譜面のオフセットです。
+      - `ranked_status` はサーバー側のランク状態（2=Ranked, 3=Approved, 4=Qualified, 5=Loved）です。
+      - スコアが 0 件のときは、評価の行の後に空行が 2 つ続きます。
+      - スコア行は **最大 50 件** です（`limit = 50`）。並び順はスコア（RX/AP のモードでは pp）の降順です。
+      - 制限（restricted）されたプレイヤーのスコアは表示しませんが、**要求したプレイヤー自身のスコアは、本人が制限されていても含めます**
+        （`or_(UNRESTRICTED, users.id == user_id)`）。
+
+      **スコア行の形式**
+
+      ```
+      {score_id}|{name}|{score}|{max_combo}|{n50}|{n100}|{n300}|{nmiss}|{nkatu}|{ngeki}|{perfect}|{mods}|{user_id}|{rank}|{unix_time}|{has_replay}
+      ```
+
+      - `score`: スコア（RX/AP のモードでは pp）を丸めた整数
+      - `perfect`: `0` または `1`
+      - `rank`: スコア行では 1 から振った順位。自己ベストの行では全体での順位です。
+      - `has_replay`: 常に `1`
+      - `name` は、クランに入っていれば `[TAG] name` になります。これは **自己ベストの行とスコア行のすべて** に当てはまります。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameUs'
+      - $ref: '../components/parameters.yaml#/PasswordMd5Ha'
+      - name: s
+        in: query
+        required: true
+        description: エディタの曲選択画面からの要求か（`0` / `1`）。`1` のときはスコアを返さず、譜面の情報だけを返します。
+        schema:
+          type: boolean
+        example: false
+      - name: vv
+        in: query
+        required: true
+        description: リーダーボードのバージョン。bancho.py では使いません。
+        schema:
+          type: integer
+        example: 4
+      - name: v
+        in: query
+        required: true
+        description: |
+          リーダーボードの種類
+
+          | 値 | 種類 |
+          |---|---|
+          | 0 | Local（bancho.py では Top と同じく全体のリーダーボードを返します） |
+          | 1 | Top（全体） |
+          | 2 | Mods（同じ mods のみ） |
+          | 3 | Friends（自分を含む） |
+          | 4 | Country（同じ国） |
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 4
+        example: 1
+      - name: c
+        in: query
+        required: true
+        description: 譜面の MD5（ちょうど 32 文字）
+        schema:
+          $ref: '../components/schemas.yaml#/Md5'
+      - name: f
+        in: query
+        required: true
+        description: '`.osu` のファイル名（URL エンコード。`+` は空白として戻します）'
+        schema:
+          type: string
+        example: xi+-+FREEDOM+DiVE+(Nakagawa-Kanon)+[FOUR+DIMENSIONS].osu
+      - name: m
+        in: query
+        required: true
+        description: vanilla のゲームモード
+        schema:
+          $ref: '../components/schemas.yaml#/VanillaMode'
+      - name: i
+        in: query
+        required: true
+        description: 譜面セット ID（不明なら `-1`）
+        schema:
+          type: integer
+          format: int32
+          minimum: -1
+          maximum: 2147483647
+        example: 39804
+      - name: mods
+        in: query
+        required: true
+        description: 現在の mods（ビットフラグ）
+        schema:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+        example: 72
+      - name: h
+        in: query
+        required: true
+        description: osz2 パッケージのハッシュ。bancho.py では使いません。
+        schema:
+          type: string
+        example: ''
+      - name: a
+        in: query
+        required: true
+        description: AQN 関連のファイルを検知したか（`0` / `1`）。真ならサーバー側でログに残します。
+        schema:
+          type: boolean
+        example: false
+    responses:
+      '200':
+        description: |
+          リーダーボード、または譜面の状態
+
+          | 状況 | 本文 |
+          |---|---|
+          | サーバーが知らない譜面 | `-1\|false` |
+          | ローカルの譜面が古い（更新が必要） | `1\|false` |
+          | Ranked 未満（リーダーボードが無い） | `{ranked_status}\|false`（例: `0\|false`） |
+          | 成功 | 上記の複数行形式 |
+        content:
+          text/plain:
+            schema:
+              type: string
+            examples:
+              success:
+                summary: スコアあり
+                value: "2|false|129891|39804|2|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n8.5\n1048576|[ABC] cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|2|1717171717|1\n1000001|peppy|61203112|2385|0|3|2012|0|2|310|1|72|2|1|1700000000|1\n1048576|[ABC] cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|2|1717171717|1"
+              noScores:
+                summary: スコアが 0 件
+                value: "2|false|129891|39804|0|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n0.0\n\n"
+              notSubmitted:
+                summary: サーバーが知らない譜面
+                value: '-1|false'
+              updateAvailable:
+                summary: 更新が必要
+                value: '1|false'
+              pending:
+                summary: Pending（リーダーボードなし）
+                value: '0|false'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

@@ -1,0 +1,107 @@
+# /web/check-updates.php
+checkUpdates:
+  get:
+    tags: [Updates]
+    operationId: checkUpdates
+    summary: クライアントのアップデートを確認する
+    description: |
+      クライアントのアップデート確認です。bancho.py では常に空の本文を返します。
+
+      **認証:** なし
+    parameters:
+      - name: action
+        in: query
+        required: true
+        description: 確認の種類
+        schema:
+          type: string
+          enum: [check, path, error]
+        example: check
+      - name: stream
+        in: query
+        required: true
+        description: リリースストリーム
+        schema:
+          type: string
+          enum: [cuttingedge, stable40, beta40, stable]
+        example: stable40
+    responses:
+      '200':
+        $ref: '../components/responses.yaml#/EmptyOk'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /web/bancho_connect.php
+banchoConnect:
+  get:
+    tags: [Updates]
+    operationId: banchoConnect
+    summary: bancho 接続前の疎通確認
+    description: |
+      bancho にログインする前に呼ばれる疎通確認です。公式サーバーでは国コードなどを返しますが、bancho.py では常に空の本文を返します。
+
+      **認証:** なし（まだセッションが無い段階で呼ばれるため）
+    parameters:
+      - name: v
+        in: query
+        required: true
+        description: osu! のバージョン
+        schema:
+          type: string
+        example: b20210520
+      - name: fail
+        in: query
+        required: false
+        description: 接続に失敗したエンドポイント
+        schema:
+          type: string
+      - name: fx
+        in: query
+        required: false
+        description: インストールされている .NET Framework のバージョン（`|` 区切り）
+        schema:
+          type: string
+        example: dotnet2|dotnet3|dotnet3.5|dotnet4|dotnet4.5
+      - name: ch
+        in: query
+        required: false
+        description: client hash
+        schema:
+          type: string
+      - name: retry
+        in: query
+        required: false
+        description: 再試行か（`0` / `1`）
+        schema:
+          type: boolean
+    responses:
+      '200':
+        $ref: '../components/responses.yaml#/EmptyOk'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /web/osu-getseasonal.php
+getSeasonal:
+  get:
+    tags: [Misc]
+    operationId: getSeasonal
+    summary: 季節のメニュー背景を取得する
+    description: |
+      メインメニューの季節背景（supporter 向けの機能）として表示する画像の URL を返します。
+
+      **認証:** なし
+
+      bancho.py では環境変数 `SEASONAL_BGS` の値をそのまま JSON 配列として返します。
+    responses:
+      '200':
+        description: 画像 URL の配列
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+                format: uri
+            example:
+              - https://akatsuki.gg/static/flower.png
+              - https://i.cmyui.xyz/nrMT4V2RR3PR.jpeg

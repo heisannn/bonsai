@@ -1,0 +1,37 @@
+ValidationError:
+  description: |
+    リクエストの検証エラーです。主に `User-Agent` ヘッダーが無い、または値が `osu!` ではない場合に返します。
+  headers:
+    process-time:
+      $ref: "./headers.yaml#/ProcessTime"
+  content:
+    application/json:
+      schema:
+        $ref: "./schemas.yaml#/ValidationErrorResponse"
+      example:
+        detail:
+          - loc:
+              - header
+              - User-Agent
+            msg: "Input should be 'osu!'"
+            type: literal_error
+InternalServerError:
+  description: |
+    bancho.py が内部エラーになる場合です。bonsai では同じ挙動を再現する必要はありません。
+    次のような入力で発生します。
+
+    - `CF-Connecting-IP` も `X-Forwarded-For` も無い（`X-Real-IP` だけでは不可）、
+      `X-Forwarded-For` が 1 要素で `X-Real-IP` が無い、または IP アドレスとして解釈できない値が使われた
+    - ログイン時の位置情報ヘッダー（`CF-IPCountry` 等、または `X-Country-Code` 等）が 3 つ揃っているが、
+      国コードが bancho.py の対応表に無い（例: Cloudflare の Tor 用コード `T1`）→ `KeyError`
+    - 同じく、緯度・経度が浮動小数点数として解釈できない → `ValueError`
+    - ログイン本文の形式が崩れている（行数や `|` の区切りが足りない、数値に変換できない等）
+    - `ClientPackets` に定義されていないパケット ID が送られた
+    - パケット送受信の本文の末尾に、7 バイト未満の端数が残っている → `struct.error`
+
+    この 500 のレスポンスには `process-time` ヘッダーが付きません。
+  content:
+    text/plain:
+      schema:
+        type: string
+      example: Internal Server Error

@@ -1,0 +1,284 @@
+# /web/osu-submit-modular-selector.php
+submitScore:
+  post:
+    tags: [Scores]
+    operationId: submitScore
+    summary: スコアを送信する
+    description: |
+      プレイを終えた（クリア・失敗・リタイア）ときにスコアを送信します。
+
+      **認証:** 暗号化されたスコアデータの中のユーザー名 + フォームの `pass`
+
+      ## `score` フィールドが 2 つある点
+
+      同じ名前 `score` のフィールドを 2 回送ります。1 つ目は暗号化したスコアデータ（文字列）、2 つ目はリプレイファイルです。
+      2 つでない、1 つ目が文字列でない、2 つ目がファイルでない場合は **200・空の本文** を返します。
+      （OpenAPI では同名フィールドの重複を表せないため、`score` と `score (2 つ目)` として記載しています）
+
+      ## 暗号化
+
+      - 方式: Rijndael-CBC、**ブロックサイズ 256 ビット（32 バイト）**、PKCS7 パディング
+      - 鍵: `"osu!-scoreburgr---------" + osuver`（`osuver` が 8 文字なら 32 バイト）
+      - IV: `iv` を Base64 デコードしたもの（32 バイト）
+      - `score`（1 つ目）と `s` を、それぞれ Base64 デコードしてから復号します。
+
+      ## 復号後のスコアデータ（`:` 区切り）
+
+      | 位置 | 内容 |
+      |---|---|
+      | 0 | 譜面の MD5 |
+      | 1 | ユーザー名（supporter だと末尾に空白が 1 つ付くので取り除く） |
+      | 2 | online checksum |
+      | 3〜8 | n300, n100, n50, ngeki, nkatu, nmiss |
+      | 9 | スコア |
+      | 10 | 最大コンボ |
+      | 11 | フルコンボか（`True` / `False`。`True` と完全一致するときだけ真） |
+      | 12 | グレード（`XH` / `X` / `SH` / `S` / `A` / `B` / `C` / `D` / `F` / `N`）。**大文字・小文字を区別しません**。それ以外の値は `KeyError` で 500 |
+      | 13 | mods（整数） |
+      | 14 | クリアしたか（`True` / `False`。`True` と完全一致するときだけ真） |
+      | 15 | vanilla のゲームモード（0〜3）。mods に AP があれば +8、そうでなく RX があれば +4 として扱う（下記） |
+      | 16 | クライアントの日時（`yyMMddHHmmss`） |
+      | 17 | osu! のバージョン ＋ 空白 N 個。空白の数が `ClientFlags` を表す（`& ~4` で INCORRECT_MOD_VALUE を除く） |
+
+      ### モードと mods の補正（スコア送信）
+
+      - mods に AUTOPILOT（8192）があれば mode +8、**そうでなければ（`elif`）** RELAX（128）があるとき mode +4 です。
+        AP と RX の両方があるときは **AP が優先** されます。
+      - リーダーボード（`osz2-getscores`）と違い、**mania の RX は外しません**。mania + RX のスコアは mode 7（RELAX_MANIA）として保存されます。
+
+      ## 処理の順序
+
+      1. multipart の形を確認し、`score`（1 つ目）と `s` を復号します（失敗すると 500）。
+      2. **認証より先に** スコアデータ内の MD5 で譜面を探します。見つからなければ、認証に失敗するはずの要求でも `error: beatmap` を返します。
+      3. スコアデータ内のユーザー名 + `pass` で認証します。失敗したら空の本文です。
+      4. スコアデータを解析します（要素が足りない・数値に変換できない場合は 500）。
+      5. 整合性チェック（下記）。
+      6. 重複チェック、スコアの計算と保存、リプレイの保存。
+
+      ## 整合性チェック（送信は拒否しない）
+
+      次のチェックは、一致しなくても **ログ・メトリクスに記録するだけで、送信は拒否しません**（bancho.py では試験運用中）。
+
+      - `osuver` が、ログイン時に送られたクライアントのバージョン（`%Y%m%d`）と一致するか
+      - `s` を復号した client hash が、ログイン時に送られた client hash と一致するか
+      - `c1` の各 ID の MD5 が、ログイン時の uninstall_md5 / disk_signature_md5 と一致するか（`c1` に `|` が無い場合も記録だけです）
+      - online checksum（下記）が一致するか
+      - `bmk` が、スコアデータ内の譜面の MD5 と一致するか
+
+      ## online checksum
+
+      次の文字列の MD5 を計算し、クライアントが送った checksum と比べます。
+      bancho.py では、一致しなくてもメトリクスに記録するだけで送信は止めません。
+
+      ```
+      chickenmcnuggets{n100+n300}o15{n50}{ngeki}smustard{nkatu}{nmiss}uu{map_md5}{max_combo}{perfect}{username}{score}{grade}{mods}Q{passed}{mode_vn}{osuver}{client_time:%y%m%d%H%M%S}{client_hash}{sbk}
+      ```
+
+      - `perfect`・`passed`: Python の bool の文字列表現（`True` / `False`）
+      - `username`: スコアデータ内の名前ではなく、**サーバー側のプレイヤー名**（`player.name`）
+      - `map_md5`: **サーバー側の譜面の MD5**
+      - `grade`: グレードの enum 名（例: `XH`。クライアントが小文字で送っても大文字の名前になります）
+      - `mods`: mods の整数値
+      - `mode_vn`: vanilla のゲームモード（0〜3）
+      - `client_hash`: `s` を復号した値
+      - `sbk`: 送られていなければ空文字列 `""`
+
+      ## リプレイ
+
+      リプレイの読み込み・サイズ確認・保存は、**クリアしたスコア（`passed=True`）のときだけ** 行います。
+      未クリアのスコアではリプレイを読まず、保存もしません（制限もされません）。
+
+      - クリアしたスコアで 24 バイト未満のリプレイが届いたら、そのプレイヤーを制限し、リプレイは保存しません。
+      - それ以外のクリアしたスコアでは、`{score_id}.osr` として生のまま保存します。
+
+      ## 成功時のチャート形式
+
+      要素を `|` でつなぎます。要素の中に `\n` だけのものが 2 つあるため、実際の出力には `|\n|` が含まれます。
+
+      ```
+      beatmapId:{id}|beatmapSetId:{set_id}|beatmapPlaycount:{plays}|beatmapPasscount:{passes}|approvedDate:{last_update}|
+      |chartId:beatmap|chartUrl:{譜面セットの URL}|chartName:Beatmap Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|onlineScoreId:{score_id}|
+      |chartId:overall|chartUrl:https://{domain}/u/{user_id}|chartName:Overall Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|achievements-new:{file}+{name}+{desc}/{file}+{name}+{desc}
+      ```
+
+      - 値が `0` や null のときは **空文字** になります（`rankBefore:` のように）。
+      - accuracy は小数第 2 位で丸めます。
+      - 譜面チャートの Before 側は自己ベストの値です。自己ベストが無ければ空です。
+      - 譜面チャートの `totalScore` は `rankedScore` と同じ値です。
+      - 譜面チャートの `chartUrl` は `https://osu.{DOMAIN}/s/{set_id}`（譜面セットの URL）です。
+      - 譜面チャートの `pp` は **丸めない float** のまま出力します（例: `601.2345678`）。全体チャートの `pp` は整数です。
+    parameters:
+      - name: token
+        in: header
+        required: true
+        description: クライアントが付けるトークン。bancho.py では値を検証しません。
+        schema:
+          type: string
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [x, ft, fs, bmk, iv, c1, st, pass, osuver, s, score]
+            properties:
+              x:
+                type: boolean
+                description: 途中で抜けたか（`0` / `1`）。bancho.py では使いません。
+                example: false
+              ft:
+                type: integer
+                description: 失敗した時刻（ミリ秒）。未クリアのときはこれが経過時間になります。
+                example: 0
+              fs:
+                type: string
+                format: byte
+                description: 表示設定（Base64）。bancho.py では使いません。
+              bmk:
+                type: string
+                description: |
+                  譜面の MD5（通常は 16 進数 32 文字）。スコアデータ内の MD5 と照合しますが、一致しなくても記録するだけです。
+                  bancho.py では文字数・形式を検証しません。
+                example: a5b99395a42bd55bc5eb1d2411cbdf8b
+              sbk:
+                type: string
+                description: |
+                  ストーリーボードの MD5（任意。通常は 16 進数 32 文字）。online checksum の計算に使い、無ければ空文字列として扱います。
+                  bancho.py では文字数・形式を検証しません。
+                example: d41d8cd98f00b204e9800998ecf8427e
+              iv:
+                type: string
+                format: byte
+                description: AES の IV（Base64。デコード後 32 バイト）
+              c1:
+                type: string
+                description: |
+                  `{uniqueid1}|{uniqueid2}`。それぞれの MD5 を、ログイン時に送られた uninstall_md5 / disk_signature_md5 と照合します。
+                example: 0e3c3b7a4f...|d41d8cd98f...
+              st:
+                type: integer
+                description: プレイ時間（ミリ秒）。クリアしたときはこれが経過時間になります。
+                example: 254000
+              pass:
+                $ref: '../components/schemas.yaml#/PasswordMd5'
+              osuver:
+                type: string
+                description: osu! のバージョン（日付形式）。AES の鍵に使い、ログイン時のバージョンとも照合します。
+                example: '20210520'
+              s:
+                type: string
+                format: byte
+                description: 暗号化した client hash（Base64）
+              i:
+                type: string
+                format: binary
+                description: Flashlight チートを検知したときのスクリーンショット（任意）。あればログに残すだけです。
+              score:
+                type: string
+                format: byte
+                description: |
+                  **1 つ目の `score`**: 暗号化したスコアデータ（Base64 文字列）。
+                  この直後に、同じ名前 `score` でリプレイファイルを続けて送ります。
+              score (2 つ目):
+                type: string
+                format: binary
+                description: |
+                  **2 つ目の `score`**（実際のフィールド名は `score`）: リプレイファイル。
+                  クライアントが作るリプレイ本体（LZMA 圧縮したフレーム列）で、`.osr` のヘッダは付きません。
+          encoding:
+            score (2 つ目):
+              contentType: application/octet-stream
+            i:
+              contentType: application/octet-stream
+    responses:
+      '200':
+        description: |
+          ステータスは常に 200 です。本文で結果を表します。
+
+          | 状況 | 本文 |
+          |---|---|
+          | multipart の形が不正（`score` が 2 つでないなど） | 空 |
+          | 譜面が見つからない（認証より先に判定するため、認証に失敗する要求でもこれになる） | `error: beatmap` |
+          | プレイヤーがオンラインでない、または認証失敗 | 空（ログイン後にクライアントが再送します） |
+          | 重複した送信 | `error: no` |
+          | 未クリア（スコア自体は保存済み） | `error: no` |
+          | 成功 | チャート形式 |
+        content:
+          text/plain:
+            schema:
+              type: string
+            examples:
+              success:
+                summary: 成功（チャート形式）
+                value: "beatmapId:129891|beatmapSetId:39804|beatmapPlaycount:1201|beatmapPasscount:342|approvedDate:2014-05-18 15:41:48|\n|chartId:beatmap|chartUrl:https://osu.ppy.sh/s/39804|chartName:Beatmap Ranking|rankBefore:12|rankAfter:5|rankedScoreBefore:41203112|rankedScoreAfter:52310021|totalScoreBefore:41203112|totalScoreAfter:52310021|maxComboBefore:1890|maxComboAfter:2385|accuracyBefore:97.12|accuracyAfter:98.45|ppBefore:512.3418273925781|ppAfter:601.2345678|onlineScoreId:1048576|\n|chartId:overall|chartUrl:https://ppy.sh/u/1001|chartName:Overall Ranking|rankBefore:120|rankAfter:98|rankedScoreBefore:1203401234|rankedScoreAfter:1214508143|totalScoreBefore:5021023401|totalScoreAfter:5032130310|maxComboBefore:2385|maxComboAfter:2385|accuracyBefore:98.01|accuracyAfter:98.03|ppBefore:8120|ppAfter:8165|achievements-new:osu-skill-pass-7+Ascension+Not a challenge for you."
+              firstPlay:
+                summary: 成功（自己ベストが無い場合）
+                value: "beatmapId:129891|beatmapSetId:39804|beatmapPlaycount:1|beatmapPasscount:1|approvedDate:2014-05-18 15:41:48|\n|chartId:beatmap|chartUrl:https://osu.ppy.sh/s/39804|chartName:Beatmap Ranking|rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:98.45|ppBefore:|ppAfter:601.2345678|onlineScoreId:1048576|\n|chartId:overall|chartUrl:https://ppy.sh/u/1001|chartName:Overall Ranking|rankBefore:|rankAfter:98|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:98.45|ppBefore:|ppAfter:601|achievements-new:"
+              beatmapError:
+                summary: 譜面が見つからない
+                value: 'error: beatmap'
+              noError:
+                summary: 重複送信、または未クリア
+                value: 'error: no'
+              empty:
+                summary: 不正な multipart、または認証失敗
+                value: ''
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+      '500':
+        description: |
+          bancho.py の実装上、次の入力で例外が起きて 500 になります（互換実装で再現する必要はありません）。
+
+          - `score`（1 つ目）・`s`・`iv` の Base64 デコードに失敗した
+          - 復号に失敗した（IV が 32 バイトでない、鍵が 32 バイトでない、など）。鍵が 32 バイトになるのは `osuver` が 8 文字のときだけです
+          - 復号後のスコアデータの要素が足りない（`IndexError`）、数値・日時に変換できない（`ValueError`）、グレードが不正（`KeyError`）
+          - スコアデータのユーザー名が空（`IndexError`）
+
+# /web/osu-getreplay.php
+getReplay:
+  get:
+    tags: [Scores]
+    operationId: getReplay
+    summary: リプレイを取得する
+    description: |
+      リーダーボードからリプレイを見るときに呼ばれます。
+
+      **認証:** クエリの `u` + `h`
+
+      - スコアが無い、リプレイファイルが無い、閲覧できない（制限されたユーザーのリプレイなど）場合は 404 です。
+      - 他人のリプレイなら、そのスコアのリプレイ閲覧数を加算します。
+      - 本文は、スコア送信時に保存した **生のリプレイデータ（LZMA 圧縮のフレーム列）** です。完全な `.osr` のヘッダは付きません。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+      - name: m
+        in: query
+        required: true
+        description: ゲームモード（0〜3）。bancho.py では受け取るだけで使いません。
+        schema:
+          $ref: '../components/schemas.yaml#/VanillaMode'
+      - name: c
+        in: query
+        required: true
+        description: スコア ID。コード上は 0〜2⁶³-1 と書かれていますが、bancho.py では実際には範囲を検証していません。
+        schema:
+          type: integer
+          format: int64
+        example: 1048576
+    responses:
+      '200':
+        description: |
+          リプレイデータ（バイナリ）。
+          この仕様書では `.osr` のバイナリであることを表すために `application/octet-stream` と記載していますが、
+          bancho.py の実際の `Content-Type` は **`text/plain; charset=utf-8`** です（`FileResponse` が拡張子 `.osr` から MIME タイプを推測できないため）。
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        description: リプレイが見つからない、または閲覧できない（本文は空）
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

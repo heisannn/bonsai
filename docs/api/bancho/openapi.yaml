@@ -1,0 +1,290 @@
+openapi: 3.0.3
+info:
+  title: osu! stable Bancho API
+  version: "19"
+  description: |
+    osu! stable クライアントが `c.*` / `ce.*` / `c4.*` / `c5.*` / `c6.*` ホストに対して使う
+    Bancho HTTP エンドポイントの仕様です。
+    [bancho.py](https://github.com/osuAkatsuki/bancho.py) の `app/api/domains/cho.py` と
+    `app/packets.py` の実装をもとに、bonsai で同等の機能を実装するための参照資料としてまとめています。
+
+    ## 概要
+
+    - osu! クライアントが使うのは `POST /` の 1 本だけです。
+      `osu-token` リクエストヘッダーの有無で動作が分かれます。
+      - ヘッダーが **無い**: ログイン。本文は 3 行のテキストです。
+      - ヘッダーが **ある**: パケット送受信。本文は Bancho パケットを連結したバイナリです。
+    - `GET /`、`GET /online`、`GET /matches` はブラウザ確認用の診断ページです。osu! クライアントは使いません。
+    - 5 つのサブドメインはすべて同じルーターに割り当てられています。
+      bancho.py は `ppy.sh` と、環境変数 `DOMAIN` で指定したドメインの両方で待ち受けます。
+
+    ## 共通の挙動
+
+    - アプリが通常どおり返したレスポンスには `process-time` ヘッダー（処理時間、ミリ秒の文字列）が付きます。
+      ただし `Client is stupppod` のレスポンスと、未処理例外による 500 には付きません。
+      これらを返す `http_middleware` と `ServerErrorMiddleware` が、`process-time` を付ける
+      `MetricsMiddleware` より外側にあるためです。
+    - `POST /` のレスポンスは、成功・失敗に関係なく **HTTP 200** です。
+      失敗の内容は `cho-token` ヘッダーと、本文の Bancho パケット（`USER_ID` の負の値や `NOTIFICATION`）で伝えます。
+    - bancho.py は `POST /` のレスポンスに `Content-Type` を付けません。
+      本仕様では便宜上 `application/octet-stream` として記述しています。
+    - `cho-protocol` レスポンスヘッダーは送りません。プロトコルバージョンは本文中の
+      `PROTOCOL_VERSION`（パケット ID 75）で **19** を送ります。
+    - リクエストの検証に失敗した場合（`User-Agent` が `osu!` ではない等）は、
+      **422** と JSON `{"detail": [...]}` を返します。
+    - 本文の読み取り中やレスポンス送信中にクライアントが切断した場合、
+      bancho.py は 200 で本文 `Client is stupppod` を返します（実際には届きません）。
+
+    ## パケットのワイヤー形式
+
+    すべてリトルエンディアンです。1 パケットは 7 バイトのヘッダーとペイロードで構成されます。
+
+    | オフセット | 型 | 内容 |
+    |---|---|---|
+    | 0 | u16 | パケット ID |
+    | 2 | u8 | 圧縮フラグとされるバイト。読み込み時は無視し、書き込み時は 0 |
+    | 3 | u32 | ペイロード長（バイト） |
+    | 7 | bytes[長さ] | ペイロード |
+
+    1 回の HTTP リクエスト／レスポンスの本文には、複数のパケットをそのまま連結して入れます。
+    個々のパケットの一覧は、ルートの `x-bancho-packets` 拡張にまとめています。
+
+    bancho.py は、ヘッダーの `length` で本文を切り出さずに、各ハンドラの `__init__` が必要な分だけ
+    読み進めます（ハンドラの無いパケットだけ `length` バイトを読み飛ばします）。そのため、`length` と
+    実際のペイロードが食い違うと後続のパケットがずれ、本文の末尾に 7 バイト未満の端数が残ると
+    `struct.error` で 500 になります。bonsai では、まず `length` でペイロードを切り出してから解析してください。
+
+    ### 基本型
+
+    | 型 | 形式 |
+    |---|---|
+    | i8 / u8 | 1 バイト |
+    | i16 / u16 | 2 バイト |
+    | i32 / u32 / f32 | 4 バイト |
+    | i64 / f64 | 8 バイト |
+    | string | 空文字列なら `0x00` の 1 バイト。それ以外は `0x0B` + ULEB128 のバイト長 + UTF-8 バイト列 |
+    | i32_list | u16 の要素数 + 要素数 × i32 |
+    | message | string sender, string text, string recipient, i32 sender_id |
+    | channel | string name, string topic, u16 player_count（S→C）。bancho.py の読み込み側は player_count を i32 として扱います |
+    | match | 下記を参照 |
+    | scoreframe | 下記を参照 |
+    | replayframe_bundle | 下記を参照 |
+
+    ### match
+
+    `i16 id`, `i8 in_progress`, `i8 powerplay`, `i32 mods`, `string name`, `string passwd`,
+    `string map_name`, `i32 map_id`, `string map_md5`, `i8 × 16 slot_status`, `i8 × 16 slot_team`,
+    `slot_status & 124` が 0 でないスロットごとに `i32 user_id`, `i32 host_id`, `i8 mode`,
+    `i8 win_condition`, `i8 team_type`, `i8 freemods`, freemods が真なら `i32 × 16 slot_mods`, `i32 seed`。
+
+    サーバーから送るとき、パスワードを伏せる場合は `0x0B 0x00`（長さ 0 の文字列）を、
+    パスワードが無い場合は `0x00` を書きます。
+
+    サーバー→クライアントの書き込みでは、`id` を `u16`、`mods` を `u32` として書き、
+    `powerplay` は常に `0` を書きます。
+
+    ### scoreframe
+
+    struct 形式 `<iBHHHHHHiHH?BB?`（29 バイト）。
+    `i32 time, u8 id, u16 num300, u16 num100, u16 num50, u16 num_geki, u16 num_katu, u16 num_miss,
+    i32 total_score, u16 max_combo, u16 current_combo, bool perfect, u8 current_hp, u8 tag_byte, bool score_v2`。
+    `score_v2` が真なら、続けて `f64 combo_portion` と `f64 bonus_portion` が入ります。
+
+    ### replayframe_bundle
+
+    `i32 extra`, `u16 frame_count`, frame_count 個の
+    `{u8 button_state, u8 taiko_byte, f32 x, f32 y, i32 time}`, `u8 action`, `scoreframe`, `u16 sequence`。
+  license:
+    name: MIT (bancho.py)
+    url: https://github.com/osuAkatsuki/bancho.py/blob/master/LICENSE
+servers:
+  - url: https://{subdomain}.{domain}
+    description: Bancho ホスト。すべてのサブドメインが同じエンドポイントを提供します。
+    variables:
+      subdomain:
+        description: Bancho 用のサブドメイン。
+        enum:
+          - c
+          - ce
+          - c4
+          - c5
+          - c6
+        default: c
+      domain:
+        description: サーバーのドメイン。osu! クライアントの `-devserver` オプションや hosts の書き換えで向き先を変えます。
+        default: ppy.sh
+# HTTP レベルの認証はありません。セッションは osu-token ヘッダー（パラメーター）で識別します。
+security: []
+tags:
+  - name: Bancho
+    description: osu! stable クライアントが使う Bancho のエンドポイントです。
+  - name: Status
+    description: |
+      ブラウザから確認するための診断用ページです。osu! stable クライアントは使いません。
+      bonsai で実装するかどうかは任意です。
+paths:
+  /:
+    $ref: "./paths/bancho.yaml#/root"
+  /online:
+    $ref: "./paths/status.yaml#/online"
+  /matches:
+    $ref: "./paths/status.yaml#/matches"
+components:
+  parameters:
+    UserAgent:
+      $ref: "./components/parameters.yaml#/UserAgent"
+    OsuToken:
+      $ref: "./components/parameters.yaml#/OsuToken"
+    CFConnectingIP:
+      $ref: "./components/parameters.yaml#/CFConnectingIP"
+    XForwardedFor:
+      $ref: "./components/parameters.yaml#/XForwardedFor"
+    XRealIP:
+      $ref: "./components/parameters.yaml#/XRealIP"
+    CFIPCountry:
+      $ref: "./components/parameters.yaml#/CFIPCountry"
+    CFIPLatitude:
+      $ref: "./components/parameters.yaml#/CFIPLatitude"
+    CFIPLongitude:
+      $ref: "./components/parameters.yaml#/CFIPLongitude"
+    XCountryCode:
+      $ref: "./components/parameters.yaml#/XCountryCode"
+    XLatitude:
+      $ref: "./components/parameters.yaml#/XLatitude"
+    XLongitude:
+      $ref: "./components/parameters.yaml#/XLongitude"
+  headers:
+    ChoToken:
+      $ref: "./components/headers.yaml#/ChoToken"
+    ProcessTime:
+      $ref: "./components/headers.yaml#/ProcessTime"
+  schemas:
+    LoginRequest:
+      $ref: "./components/schemas.yaml#/LoginRequest"
+    PacketStream:
+      $ref: "./components/schemas.yaml#/PacketStream"
+    ValidationErrorResponse:
+      $ref: "./components/schemas.yaml#/ValidationErrorResponse"
+    ValidationError:
+      $ref: "./components/schemas.yaml#/ValidationError"
+  responses:
+    ValidationError:
+      $ref: "./components/responses.yaml#/ValidationError"
+    InternalServerError:
+      $ref: "./components/responses.yaml#/InternalServerError"
+x-bancho-packets:
+  description: |
+    bancho.py（プロトコルバージョン 19）が扱う Bancho パケットの一覧です。
+    `payload` の型名は `info.description` の「基本型」を参照してください。
+    `restricted: true` のパケットは、制限中のユーザーからでも処理されます。
+    `handled: false` は ID は定義されているもののハンドラが無く、読み飛ばすパケットです。
+  clientToServer:
+    - { id: 0, name: CHANGE_ACTION, restricted: true, payload: "u8 action, string info_text, string map_md5, u32 mods, u8 mode, i32 map_id" }
+    - { id: 1, name: SEND_PUBLIC_MESSAGE, restricted: false, payload: "message" }
+    - { id: 2, name: LOGOUT, restricted: true, payload: "i32（予約）", note: "ログインから 1 秒以内は無視する" }
+    - { id: 3, name: REQUEST_STATUS_UPDATE, restricted: true, payload: "なし", note: "自分の USER_STATS を返す" }
+    - { id: 4, name: PING, restricted: true, payload: "なし", note: "何もしない" }
+    - { id: 16, name: START_SPECTATING, restricted: false, payload: "i32 target_id" }
+    - { id: 17, name: STOP_SPECTATING, restricted: false, payload: "なし" }
+    - { id: 18, name: SPECTATE_FRAMES, restricted: false, payload: "replayframe_bundle" }
+    - { id: 20, name: ERROR_REPORT, handled: false, payload: "（未処理）" }
+    - { id: 21, name: CANT_SPECTATE, restricted: false, payload: "なし" }
+    - { id: 25, name: SEND_PRIVATE_MESSAGE, restricted: false, payload: "message" }
+    - { id: 29, name: PART_LOBBY, restricted: false, payload: "なし" }
+    - { id: 30, name: JOIN_LOBBY, restricted: false, payload: "なし" }
+    - { id: 31, name: CREATE_MATCH, restricted: false, payload: "match" }
+    - { id: 32, name: JOIN_MATCH, restricted: false, payload: "i32 match_id, string passwd" }
+    - { id: 33, name: PART_MATCH, restricted: false, payload: "なし" }
+    - { id: 38, name: MATCH_CHANGE_SLOT, restricted: false, payload: "i32 slot_id" }
+    - { id: 39, name: MATCH_READY, restricted: false, payload: "なし" }
+    - { id: 40, name: MATCH_LOCK, restricted: false, payload: "i32 slot_id" }
+    - { id: 41, name: MATCH_CHANGE_SETTINGS, restricted: false, payload: "match" }
+    - { id: 44, name: MATCH_START, restricted: false, payload: "なし" }
+    - { id: 47, name: MATCH_SCORE_UPDATE, restricted: false, payload: "scoreframe（生のバイト列として転送）" }
+    - { id: 49, name: MATCH_COMPLETE, restricted: false, payload: "なし" }
+    - { id: 51, name: MATCH_CHANGE_MODS, restricted: false, payload: "i32 mods" }
+    - { id: 52, name: MATCH_LOAD_COMPLETE, restricted: false, payload: "なし" }
+    - { id: 54, name: MATCH_NO_BEATMAP, restricted: false, payload: "なし" }
+    - { id: 55, name: MATCH_NOT_READY, restricted: false, payload: "なし" }
+    - { id: 56, name: MATCH_FAILED, restricted: false, payload: "なし" }
+    - { id: 59, name: MATCH_HAS_BEATMAP, restricted: false, payload: "なし" }
+    - { id: 60, name: MATCH_SKIP_REQUEST, restricted: false, payload: "なし" }
+    - { id: 63, name: CHANNEL_JOIN, restricted: true, payload: "string name" }
+    - { id: 68, name: BEATMAP_INFO_REQUEST, handled: false, payload: "（未処理）" }
+    - { id: 70, name: MATCH_TRANSFER_HOST, restricted: false, payload: "i32 slot_id" }
+    - { id: 73, name: FRIEND_ADD, restricted: false, payload: "i32 user_id" }
+    - { id: 74, name: FRIEND_REMOVE, restricted: false, payload: "i32 user_id" }
+    - { id: 77, name: MATCH_CHANGE_TEAM, restricted: false, payload: "なし" }
+    - { id: 78, name: CHANNEL_PART, restricted: true, payload: "string name" }
+    - { id: 79, name: RECEIVE_UPDATES, restricted: true, payload: "i32 filter（0: なし, 1: 全員, 2: フレンドのみ）" }
+    - { id: 82, name: SET_AWAY_MESSAGE, restricted: false, payload: "message" }
+    - { id: 84, name: IRC_ONLY, handled: false, payload: "（未処理）" }
+    - { id: 85, name: USER_STATS_REQUEST, restricted: true, payload: "i32_list user_ids" }
+    - { id: 87, name: MATCH_INVITE, restricted: false, payload: "i32 user_id" }
+    - { id: 90, name: MATCH_CHANGE_PASSWORD, restricted: false, payload: "match" }
+    - { id: 93, name: TOURNAMENT_MATCH_INFO_REQUEST, restricted: false, payload: "i32 match_id" }
+    - { id: 97, name: USER_PRESENCE_REQUEST, restricted: false, payload: "i32_list user_ids" }
+    - { id: 98, name: USER_PRESENCE_REQUEST_ALL, restricted: false, payload: "i32 ingame_time" }
+    - { id: 99, name: TOGGLE_BLOCK_NON_FRIEND_DMS, restricted: false, payload: "i32 value" }
+    - { id: 108, name: TOURNAMENT_JOIN_MATCH_CHANNEL, restricted: false, payload: "i32 match_id" }
+    - { id: 109, name: TOURNAMENT_LEAVE_MATCH_CHANNEL, restricted: false, payload: "i32 match_id" }
+  serverToClient:
+    - { id: 5, name: USER_ID, payload: "i32 user_id（負の値はログイン失敗の理由）" }
+    - { id: 7, name: SEND_MESSAGE, payload: "message" }
+    - { id: 8, name: PONG, payload: "なし" }
+    - { id: 9, name: HANDLE_IRC_CHANGE_USERNAME, payload: "string", note: "未使用" }
+    - { id: 10, name: HANDLE_IRC_QUIT, payload: "—" }
+    - { id: 11, name: USER_STATS, payload: "i32 user_id, u8 action, string info_text, string map_md5, i32 mods, u8 mode, i32 map_id, i64 ranked_score, f32 accuracy（0〜1）, i32 play_count, i64 total_score, i32 rank, u16 pp", note: "pp が 65535 を超える場合は ranked_score に pp を入れ、pp は 0 にする" }
+    - { id: 12, name: USER_LOGOUT, payload: "i32 user_id, u8 0" }
+    - { id: 13, name: SPECTATOR_JOINED, payload: "i32 user_id" }
+    - { id: 14, name: SPECTATOR_LEFT, payload: "i32 user_id" }
+    - { id: 15, name: SPECTATE_FRAMES, payload: "replayframe_bundle（受け取ったものをそのまま転送）" }
+    - { id: 19, name: VERSION_UPDATE, payload: "なし" }
+    - { id: 22, name: SPECTATOR_CANT_SPECTATE, payload: "i32 user_id" }
+    - { id: 23, name: GET_ATTENTION, payload: "なし" }
+    - { id: 24, name: NOTIFICATION, payload: "string message" }
+    - { id: 26, name: UPDATE_MATCH, payload: "match" }
+    - { id: 27, name: NEW_MATCH, payload: "match" }
+    - { id: 28, name: DISPOSE_MATCH, payload: "i32 match_id" }
+    - { id: 34, name: TOGGLE_BLOCK_NON_FRIEND_DMS, payload: "なし" }
+    - { id: 36, name: MATCH_JOIN_SUCCESS, payload: "match" }
+    - { id: 37, name: MATCH_JOIN_FAIL, payload: "なし" }
+    - { id: 42, name: FELLOW_SPECTATOR_JOINED, payload: "i32 user_id" }
+    - { id: 43, name: FELLOW_SPECTATOR_LEFT, payload: "i32 user_id" }
+    - { id: 45, name: ALL_PLAYERS_LOADED, payload: "—" }
+    - { id: 46, name: MATCH_START, payload: "match" }
+    - { id: 48, name: MATCH_SCORE_UPDATE, payload: "scoreframe" }
+    - { id: 50, name: MATCH_TRANSFER_HOST, payload: "なし" }
+    - { id: 53, name: MATCH_ALL_PLAYERS_LOADED, payload: "なし" }
+    - { id: 57, name: MATCH_PLAYER_FAILED, payload: "i32 slot_id" }
+    - { id: 58, name: MATCH_COMPLETE, payload: "なし" }
+    - { id: 61, name: MATCH_SKIP, payload: "なし" }
+    - { id: 62, name: UNAUTHORIZED, payload: "—", note: "未使用" }
+    - { id: 64, name: CHANNEL_JOIN_SUCCESS, payload: "string channel_name" }
+    - { id: 65, name: CHANNEL_INFO, payload: "channel" }
+    - { id: 66, name: CHANNEL_KICK, payload: "string channel_name" }
+    - { id: 67, name: CHANNEL_AUTO_JOIN, payload: "channel" }
+    - { id: 69, name: BEATMAP_INFO_REPLY, payload: "—", note: "bancho.py ではコメントアウト済み" }
+    - { id: 71, name: PRIVILEGES, payload: "i32 privileges（1: Player, 2: Moderator, 4: Supporter, 8: Owner, 16: Developer）" }
+    - { id: 72, name: FRIENDS_LIST, payload: "i32_list user_ids" }
+    - { id: 75, name: PROTOCOL_VERSION, payload: "i32 version（19）" }
+    - { id: 76, name: MAIN_MENU_ICON, payload: "string \"{icon_url}|{onclick_url}\"" }
+    - { id: 80, name: MONITOR, payload: "—", note: "未使用" }
+    - { id: 81, name: MATCH_PLAYER_SKIPPED, payload: "i32 user_id" }
+    - { id: 83, name: USER_PRESENCE, payload: "i32 user_id, string name, u8 utc_offset+24, u8 country_code（数値）, u8 bancho_privileges | (mode << 5), f32 longitude, f32 latitude, i32 rank" }
+    - { id: 86, name: RESTART, payload: "i32 ms（再接続までのミリ秒）" }
+    - { id: 88, name: MATCH_INVITE, payload: "message" }
+    - { id: 89, name: CHANNEL_INFO_END, payload: "なし" }
+    - { id: 91, name: MATCH_CHANGE_PASSWORD, payload: "string password" }
+    - { id: 92, name: SILENCE_END, payload: "i32 seconds（サイレンスの残り秒数）" }
+    - { id: 94, name: USER_SILENCED, payload: "i32 user_id" }
+    - { id: 95, name: USER_PRESENCE_SINGLE, payload: "i32 user_id" }
+    - { id: 96, name: USER_PRESENCE_BUNDLE, payload: "i32_list user_ids" }
+    - { id: 100, name: USER_DM_BLOCKED, payload: "message（recipient のみ設定）" }
+    - { id: 101, name: TARGET_IS_SILENCED, payload: "message（recipient のみ設定）" }
+    - { id: 102, name: VERSION_UPDATE_FORCED, payload: "なし" }
+    - { id: 103, name: SWITCH_SERVER, payload: "i32" }
+    - { id: 104, name: ACCOUNT_RESTRICTED, payload: "なし" }
+    - { id: 105, name: RTX, payload: "string", note: "未使用" }
+    - { id: 106, name: MATCH_ABORT, payload: "なし" }
+    - { id: 107, name: SWITCH_TOURNAMENT_SERVER, payload: "string ip" }

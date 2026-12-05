@@ -1,0 +1,37 @@
+UsernameU:
+  name: u
+  in: query
+  required: true
+  description: ユーザー名（URL エンコード）
+  schema:
+    $ref: './schemas.yaml#/Username'
+PasswordMd5H:
+  name: h
+  in: query
+  required: true
+  description: パスワードの MD5（小文字の 16 進数 32 文字）
+  schema:
+    $ref: './schemas.yaml#/PasswordMd5'
+UsernameUs:
+  name: us
+  in: query
+  required: true
+  description: ユーザー名（URL エンコード）
+  schema:
+    $ref: './schemas.yaml#/Username'
+PasswordMd5Ha:
+  name: ha
+  in: query
+  required: true
+  description: パスワードの MD5（小文字の 16 進数 32 文字）
+  schema:
+    $ref: './schemas.yaml#/PasswordMd5'
+RedirectId:
+  name: id
+  in: path
+  required: true
+  description: |
+    数値の ID。bancho.py ではパス変数名が `_` で、整数として検証します（数値でなければ 422）。
+  schema:
+    type: integer
+  example: 39804

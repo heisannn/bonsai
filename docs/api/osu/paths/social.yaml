@@ -1,0 +1,187 @@
+# /web/osu-getfriends.php
+getFriends:
+  get:
+    tags: [Social]
+    operationId: getFriends
+    summary: フレンドリストを取得する
+    description: |
+      フレンドのユーザー ID を改行区切りで返します。
+
+      **認証:** クエリの `u` + `h`
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+    responses:
+      '200':
+        description: |
+          フレンドのユーザー ID を `\n` 区切りで返します。フレンドがいなければ空文字列です。
+          bancho.py ではフレンドを Python の `set` で持っているため、**並び順は不定** です。
+        content:
+          text/plain:
+            schema:
+              $ref: '../components/schemas.yaml#/NewlineDelimitedIds'
+            example: "3\n1001\n1002"
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /web/osu-getfavourites.php
+getFavourites:
+  get:
+    tags: [Beatmaps]
+    operationId: getFavourites
+    summary: お気に入りの譜面セット一覧を取得する
+    description: |
+      お気に入りに登録した譜面セットの ID を改行区切りで返します。
+
+      **認証:** クエリの `u` + `h`
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+    responses:
+      '200':
+        description: 譜面セット ID を `\n` 区切りで返します。登録が無ければ空文字列です。
+        content:
+          text/plain:
+            schema:
+              $ref: '../components/schemas.yaml#/NewlineDelimitedIds'
+            example: "39804\n41823"
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /web/osu-addfavourite.php
+addFavourite:
+  get:
+    tags: [Beatmaps]
+    operationId: addFavourite
+    summary: 譜面セットをお気に入りに追加する
+    description: |
+      曲選択画面から譜面セットをお気に入りに追加します。
+
+      **認証:** クエリの `u` + `h`
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+      - name: a
+        in: query
+        required: true
+        description: 追加する譜面セット ID
+        schema:
+          type: integer
+        example: 39804
+    responses:
+      '200':
+        description: 追加した、またはすでに登録済み
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum:
+                - Added favourite!
+                - You've already favourited this beatmap!
+            examples:
+              added:
+                summary: 追加した
+                value: Added favourite!
+              already:
+                summary: すでに登録済み
+                value: You've already favourited this beatmap!
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /web/osu-comment.php
+comment:
+  post:
+    tags: [Social]
+    operationId: comment
+    summary: タイムラインコメントを取得・投稿する
+    description: |
+      リプレイを見ているときに表示されるタイムラインコメントを、取得（`a=get`）または投稿（`a=post`）します。
+
+      **認証:** フォームの `u` + `p`
+
+      **`a=get` のとき**
+
+      譜面セット・譜面・リプレイに付いたコメントをすべて返します。1 件 1 行、`\n` 区切りです。
+
+      ```
+      {time}\t{target_type}\t{format}\t{comment}
+      ```
+
+      - `time`: リプレイ内の時刻（ミリ秒）。bancho.py ではモデルの列型が `FLOAT(6, 3)` なので Python の float として読み出され、
+        **`12345.0` のように末尾に `.0` が付いた形式** で出力されます（DB の列自体は int）。
+      - `target_type`: `song`・`map`・`replay` のどれか
+      - コメントの並び順は **不定** です（クエリに `ORDER BY` がありません）。
+      - `format`: 投稿者が NOMINATOR 権限を持っていれば `bat`、DONATOR 権限なら `supporter`、どちらでもなければ空。
+        色が付いていれば、後ろに `|{colour}` を付けます。`player`・`creator` の色分けには対応していません。
+
+      **`a=post` のとき**
+
+      `target` によって保存先が変わります（`song` は譜面セット ID、`map` は譜面 ID、`replay` はスコア ID）。
+      `target`・`starttime`・`comment` のどれかが無いと、bancho.py では 500 になります。
+    requestBody:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            $ref: '../components/schemas.yaml#/CommentForm'
+        multipart/form-data:
+          schema:
+            $ref: '../components/schemas.yaml#/CommentForm'
+    responses:
+      '200':
+        description: '`a=get` ならコメント一覧（無ければ空）、`a=post` なら空の本文'
+        content:
+          text/plain:
+            schema:
+              type: string
+            examples:
+              get:
+                summary: コメント一覧
+                value: "12345.0\tmap\tsupporter|FF0000\tnice jump\n30210.0\treplay\t\twow"
+              post:
+                summary: 投稿した
+                value: ''
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+      '500':
+        $ref: '../components/responses.yaml#/InternalServerError'
+
+# /web/osu-markasread.php
+markAsRead:
+  get:
+    tags: [Social]
+    operationId: markAsRead
+    summary: オフライン中に届いた DM を既読にする
+    description: |
+      DM のタブを開いたときに、相手からオフライン中に届いたメッセージを既読にします。
+
+      **認証:** クエリの `u` + `h`
+
+      `channel` を URL デコードした結果が空なら何もしません。相手が見つかれば、その相手から自分宛てのメッセージを既読にします。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+      - name: channel
+        in: query
+        required: true
+        description: 相手のユーザー名（URL エンコード、0〜32 文字）
+        schema:
+          type: string
+          minLength: 0
+          maxLength: 32
+        example: cookiezi
+    responses:
+      '200':
+        $ref: '../components/responses.yaml#/EmptyOk'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

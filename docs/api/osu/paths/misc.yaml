@@ -1,0 +1,187 @@
+# /web/lastfm.php
+lastfm:
+  get:
+    tags: [Misc]
+    operationId: lastfm
+    summary: last.fm 通知（隠しアンチチートフラグの送信）
+    description: |
+      本来は last.fm の scrobble / now playing 通知ですが、osu! クライアントは `b` パラメータを
+      **隠しアンチチートフラグの送信** にも使っています。
+
+      **認証:** クエリの `us` + `ha`
+
+      **`b` が `a` で始まるとき**、`a` の後ろは次の `LastFMFlags` を OR した 10 進整数です。
+
+      | フラグ | 値 |
+      |---|---|
+      | RUN_WITH_LD_FLAG | 1 << 14 |
+      | CONSOLE_OPEN | 1 << 15 |
+      | EXTRA_THREADS | 1 << 16 |
+      | HQ_ASSEMBLY | 1 << 17 |
+      | HQ_FILE | 1 << 18 |
+      | REGISTRY_EDITS | 1 << 19 |
+      | SDL2_LIBRARY | 1 << 20 |
+      | OPENSSL_LIBRARY | 1 << 21 |
+      | AQN_MENU_SAMPLE | 1 << 22 |
+
+      **サーバー側の処理**
+      1. `b` が空、または `a` で始まらなければ、何もせず `-3` を返します。
+      2. `HQ_ASSEMBLY` か `HQ_FILE` が立っていれば、プレイヤーを制限（restrict）してログアウトさせ、`-3` を返します。
+      3. `REGISTRY_EDITS` が立っていれば、1/32 の確率で制限します。外れた場合は通知を送ってログアウトさせます。どちらも `-3` を返します。
+      4. それ以外は空の本文を返します。
+
+      `a` の後ろが整数でないと、bancho.py では 500 になります。
+    parameters:
+      - name: action
+        in: query
+        required: true
+        description: 通知の種類
+        schema:
+          type: string
+          enum: [scrobble, np]
+        example: np
+      - name: b
+        in: query
+        required: true
+        description: 通常は譜面 ID。`a` で始まるときは `a{LastFMFlags の 10 進整数}` です。
+        schema:
+          type: string
+        examples:
+          beatmapId:
+            summary: 通常の譜面 ID
+            value: '129891'
+          hiddenFlag:
+            summary: 隠しフラグ（REGISTRY_EDITS）
+            value: a524288
+      - $ref: '../components/parameters.yaml#/UsernameUs'
+      - $ref: '../components/parameters.yaml#/PasswordMd5Ha'
+    responses:
+      '200':
+        description: |
+          `-3` は「これ以上送らなくてよい」という意味です。それ以外は空の本文です。
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum: ['-3', '']
+            examples:
+              stopSending:
+                summary: 送信をやめさせる
+                value: '-3'
+              empty:
+                summary: 何もしない
+                value: ''
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+      '500':
+        $ref: '../components/responses.yaml#/InternalServerError'
+
+# /p/doyoureallywanttoaskpeppy
+doYouReallyWantToAskPeppy:
+  get:
+    tags: [Misc]
+    operationId: doYouReallyWantToAskPeppy
+    summary: peppy への DM ブロック時の案内ページ
+    description: |
+      ユーザー ID が peppy のもの（公式では DM がブロックされている）にメッセージを送ろうとしたときに、クライアントが開くページです。
+      固定のテキストを返します。
+
+      **認証:** なし
+    responses:
+      '200':
+        description: 固定のテキスト
+        content:
+          text/plain:
+            schema:
+              type: string
+            example: This user's ID is usually peppy's (when on bancho), and is blocked from being messaged by the osu! client.
+
+# /beatmapsets/{id}
+redirectBeatmapset:
+  get:
+    tags: [Misc]
+    operationId: redirectBeatmapset
+    summary: 譜面セットのページを公式へ転送する（条件付き）
+    description: |
+      **設定 `REDIRECT_OSU_URLS` が有効なときだけ** 登録されます。無効なら 404 です。
+
+      ゲーム内のリンクを開いたときに、公式サイト `https://osu.ppy.sh` の同じパスへ転送します。
+
+      **認証:** なし
+    parameters:
+      - $ref: '../components/parameters.yaml#/RedirectId'
+    responses:
+      '301':
+        $ref: '../components/responses.yaml#/RedirectToOfficial'
+      '404':
+        description: '`REDIRECT_OSU_URLS` が無効（ルートが登録されていない）'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /beatmaps/{id}
+redirectBeatmap:
+  get:
+    tags: [Misc]
+    operationId: redirectBeatmap
+    summary: 譜面のページを公式へ転送する（条件付き）
+    description: |
+      **設定 `REDIRECT_OSU_URLS` が有効なときだけ** 登録されます。無効なら 404 です。
+
+      公式サイト `https://osu.ppy.sh` の同じパスへ転送します。
+
+      **認証:** なし
+    parameters:
+      - $ref: '../components/parameters.yaml#/RedirectId'
+    responses:
+      '301':
+        $ref: '../components/responses.yaml#/RedirectToOfficial'
+      '404':
+        description: '`REDIRECT_OSU_URLS` が無効（ルートが登録されていない）'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /beatmapsets/{id}/discussion
+redirectBeatmapsetDiscussion:
+  get:
+    tags: [Misc]
+    operationId: redirectBeatmapsetDiscussion
+    summary: 譜面セットのディスカッションを公式へ転送する（条件付き）
+    description: |
+      **設定 `REDIRECT_OSU_URLS` が有効なときだけ** 登録されます。無効なら 404 です。
+
+      公式サイト `https://osu.ppy.sh` の同じパスへ転送します。
+
+      **認証:** なし
+    parameters:
+      - $ref: '../components/parameters.yaml#/RedirectId'
+    responses:
+      '301':
+        $ref: '../components/responses.yaml#/RedirectToOfficial'
+      '404':
+        description: '`REDIRECT_OSU_URLS` が無効（ルートが登録されていない）'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /community/forums/topics/{id}
+redirectForumTopic:
+  get:
+    tags: [Misc]
+    operationId: redirectForumTopic
+    summary: フォーラムのトピックを公式へ転送する（条件付き）
+    description: |
+      **設定 `REDIRECT_OSU_URLS` が有効なときだけ** 登録されます。無効なら 404 です。
+
+      公式サイト `https://osu.ppy.sh` の同じパスへ転送します。
+
+      **認証:** なし
+    parameters:
+      - $ref: '../components/parameters.yaml#/RedirectId'
+    responses:
+      '301':
+        $ref: '../components/responses.yaml#/RedirectToOfficial'
+      '404':
+        description: '`REDIRECT_OSU_URLS` が無効（ルートが登録されていない）'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

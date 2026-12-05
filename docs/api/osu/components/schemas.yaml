@@ -1,0 +1,139 @@
+Username:
+  type: string
+  description: ユーザー名（URL エンコード。サーバー側でデコードします）
+  example: cookiezi
+PasswordMd5:
+  type: string
+  description: パスワードの MD5（小文字の 16 進数 32 文字）
+  pattern: '^[0-9a-f]{32}$'
+  example: 5f4dcc3b5aa765d61d8327deb882cf99
+Md5:
+  type: string
+  description: MD5（16 進数 32 文字）
+  minLength: 32
+  maxLength: 32
+  example: a5b99395a42bd55bc5eb1d2411cbdf8b
+VanillaMode:
+  type: integer
+  description: |
+    vanilla のゲームモード
+
+    | 値 | モード |
+    |---|---|
+    | 0 | osu! |
+    | 1 | osu!taiko |
+    | 2 | osu!catch |
+    | 3 | osu!mania |
+  minimum: 0
+  maximum: 3
+  example: 0
+NewlineDelimitedIds:
+  type: string
+  description: 整数の ID を `\n` で区切った文字列
+  example: "3\n1001\n1002"
+RegistrationFormError:
+  type: object
+  description: ゲーム内登録のエラー。各キーの配列は、メッセージを `\n` でつないだ要素 1 つです。
+  required: [form_error]
+  properties:
+    form_error:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          properties:
+            username:
+              type: array
+              items:
+                type: string
+            user_email:
+              type: array
+              items:
+                type: string
+            password:
+              type: array
+              items:
+                type: string
+CommentForm:
+  type: object
+  description: '`/web/osu-comment.php` のフォーム（`application/x-www-form-urlencoded` または `multipart/form-data`）'
+  required: [u, p, b, s, r, m, a]
+  properties:
+    u:
+      $ref: '#/Username'
+    p:
+      $ref: '#/PasswordMd5'
+    b:
+      type: integer
+      description: 譜面 ID
+      example: 129891
+    s:
+      type: integer
+      description: 譜面セット ID
+      example: 39804
+    r:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 9223372036854775807
+      description: スコア（リプレイ）ID
+      example: 1048576
+    m:
+      $ref: '#/VanillaMode'
+    a:
+      type: string
+      enum: [get, post]
+      description: 取得するか、投稿するか
+      example: get
+    target:
+      type: string
+      enum: [song, map, replay]
+      description: コメントの対象（`a=post` のときは必須）
+      example: map
+    f:
+      type: string
+      minLength: 6
+      maxLength: 6
+      description: 色（6 文字の 16 進数）。supporter 以外のときは無視します。
+      example: FF0000
+    starttime:
+      type: integer
+      description: リプレイ内の時刻（ミリ秒）。`a=post` のときは必須です。
+      example: 12345
+    comment:
+      type: string
+      minLength: 1
+      maxLength: 80
+      description: コメント本文（1〜80 文字）。`a=post` のときは必須です。
+      example: nice jump
+HTTPValidationError:
+  type: object
+  description: FastAPI の検証エラー
+  properties:
+    detail:
+      type: array
+      items:
+        $ref: '#/ValidationErrorItem'
+ValidationErrorItem:
+  type: object
+  required: [loc, msg, type]
+  properties:
+    loc:
+      type: array
+      description: 'エラーの場所（例: `["query", "u"]`）'
+      items:
+        oneOf:
+          - type: string
+          - type: integer
+    msg:
+      type: string
+    type:
+      type: string
+    input:
+      description: 'エラーの原因になった入力値（必須パラメータが無いときは `null`）。型は入力によって変わります。'
+      nullable: true
+    ctx:
+      type: object
+      description: 'エラーの補足情報（例: `{"ge": 1}`）。エラーの種類によっては含まれません。'
+      additionalProperties: true

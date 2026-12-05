@@ -1,0 +1,126 @@
+# /web/osu-screenshot.php
+uploadScreenshot:
+  post:
+    tags: [Screenshots]
+    operationId: uploadScreenshot
+    summary: スクリーンショットをアップロードする
+    description: |
+      ゲーム内でスクリーンショットを撮ってアップロードするときに呼ばれます（F12 キー）。
+
+      **認証:** フォームの `u` + `p`
+
+      **サーバー側の処理**
+      - 4 MiB（4 × 1024 × 1024 バイト）を超えるファイルは拒否します。
+      - ファイルのヘッダで JPEG か PNG かを判定し、拡張子を `.jpeg` か `.png` にします。どちらでもなければ拒否します。
+        - JPEG: 先頭 4 バイトが `FF D8 FF E0` で、オフセット 6 から `JFIF\0` が続くこと（JFIF ヘッダ）。
+          **Exif だけの JPEG（`FF D8 FF E1` で始まるものなど）は拒否されます。**
+        - PNG: 先頭 8 バイトが PNG シグネチャ（`89 50 4E 47 0D 0A 1A 0A`）で、末尾 8 バイトが `IEND` チャンクの終端（`49 45 4E 44 AE 42 60 82`）であること。
+      - ファイル名は `secrets.token_urlsafe(6)`（8 文字）＋ 拡張子です。
+
+      成功時の本文は保存したファイル名だけです。クライアントはこれを `https://osu.{domain}/ss/{ファイル名}` として開きます。
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [u, p, v, ss]
+            properties:
+              u:
+                $ref: '../components/schemas.yaml#/Username'
+              p:
+                $ref: '../components/schemas.yaml#/PasswordMd5'
+              v:
+                type: integer
+                description: エンドポイントのバージョン。通常は `1` で、それ以外だとサーバー側でログに残します。
+                example: 1
+              ss:
+                type: string
+                format: binary
+                description: スクリーンショットの画像（JPEG または PNG、4 MiB 以下）
+    responses:
+      '200':
+        description: アップロード成功。保存したファイル名を返します。
+        content:
+          text/plain:
+            schema:
+              type: string
+            example: aB3_x-Yz.png
+      '400':
+        description: ファイルが大きすぎる、または画像の形式が不正
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum:
+                - Screenshot file too large.
+                - Invalid file type
+            examples:
+              tooLarge:
+                summary: 4 MiB を超えている
+                value: Screenshot file too large.
+              invalidType:
+                summary: JPEG でも PNG でもない
+                value: Invalid file type
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /ss/{screenshot_id}.{extension}
+getScreenshot:
+  get:
+    tags: [Screenshots]
+    operationId: getScreenshot
+    summary: スクリーンショットを表示する
+    description: |
+      `/web/osu-screenshot.php` でアップロードしたスクリーンショットを返します。
+
+      **認証:** なし
+    parameters:
+      - name: screenshot_id
+        in: path
+        required: true
+        description: |
+          スクリーンショットの ID（アップロード時に作られるのは英数字・`-`・`_` の 8 文字）。
+          bancho.py の検証パターン `[a-zA-Z0-9-_]{8}` は **アンカー（`^`・`$`）が無い部分一致** なので、
+          その 8 文字を部分文字列として含んでいれば、8 文字より長い ID や他の文字を含む ID も受け付けます。
+          互換実装では「ちょうど 8 文字」を理由に 422 を返さないでください。
+        schema:
+          type: string
+          pattern: '[a-zA-Z0-9-_]{8}'
+        example: aB3_x-Yz
+      - name: extension
+        in: path
+        required: true
+        description: 拡張子
+        schema:
+          type: string
+          enum: [jpg, jpeg, png]
+        example: png
+    responses:
+      '200':
+        description: 画像
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+      '404':
+        description: スクリーンショットが見つからない
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+            example:
+              status: Screenshot not found.
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

@@ -1,0 +1,211 @@
+openapi: 3.0.3
+
+info:
+  title: osu! stable Web API (osu.*)
+  version: 0.1.0
+  description: |
+    osu! stable クライアントが `osu.{domain}` に対して送る HTTP リクエスト（いわゆる `/web/*` 系の Web API）の仕様です。
+
+    [bancho.py](https://github.com/osuAkatsuki/bancho.py) の `app/api/domains/osu.py` の実装をもとに、bonsai で互換実装するための資料としてまとめています。
+
+    ## 全エンドポイントに共通すること
+
+    ### Content-Type
+
+    - 特に断りがない限り、レスポンスは **`Content-Type` ヘッダを付けない** プレーンテキスト（バイト列）です。
+      この仕様書では便宜上 `text/plain` として記載しています。
+    - JSON を返すエンドポイント（`/web/osu-getseasonal.php`・`/ss/*` の 404・`/users` の 400・422 エラー）だけは `application/json` を返します。
+    - リダイレクトのレスポンスは本文が空で、`Location` ヘッダだけが付きます。
+
+    ### 認証
+
+    多くの `/web/*` エンドポイントは、次のいずれかの組み合わせで認証します。
+
+    | 方式 | 送る場所 | 使うエンドポイント |
+    |---|---|---|
+    | `u` + `h` | クエリ | getfriends, getbeatmapinfo, getfavourites, addfavourite, search, search-set, getreplay, markasread |
+    | `u` + `p` | クエリ | rate |
+    | `u` + `p` | フォーム（multipart / urlencoded） | screenshot, comment |
+    | `us` + `ha` | クエリ | lastfm, osz2-getscores |
+    | 暗号化スコアデータ内のユーザー名 + `pass` | multipart | submit-modular-selector |
+    | なし | — | getseasonal, bancho_connect, check-updates, `/ss/*`, `/d/*`, `/web/maps/*`, `/p/*`, `/users`, `/difficulty-rating`, リダイレクト |
+
+    - ユーザー名は URL エンコードされた状態で届く前提で、サーバー側で URL デコードしてから使います。
+    - プレイヤーの検索は `make_safe_name`（小文字化し、空白を `_` に置き換える）で正規化した名前で行います。
+      そのため **大文字・小文字を区別せず、空白と `_` は同じものとして扱います**（例: `Foo Bar` と `foo_bar` は同じプレイヤー）。
+    - パスワードは平文ではなく、**パスワードの MD5（小文字の 16 進数 32 文字）** を送ります。
+    - 認証できるのは **bancho にログイン中（セッションがある）のプレイヤーだけ** です。
+      ログイン時の bcrypt 照合で作られたキャッシュと MD5 を比較します。
+    - 認証に失敗すると、多くのエンドポイントは **401・空の本文** を返します。
+
+    ### パラメータの検証エラー
+
+    必須パラメータが無い、型が違う、範囲や列挙値の外にある、文字数の制約を満たさない、といった場合は
+    FastAPI の検証エラーとして **422**（`application/json`、`{"detail": [...]}`）を返します。
+
+    #### フォームの空文字列の扱い（FastAPI の挙動）
+
+    - **必須** のフォームフィールドに空文字列（`field=`）を送ると、FastAPI は「値が無い」とみなして **422** を返します。
+      このため `/users` の 400 `Missing required params` は、実際にはほぼ到達しません（先に 422 になります）。
+    - **任意** のフォームフィールドに空文字列を送ると、値は `None`（未指定）として扱われます。
+
+    #### スキーマの制約について
+
+    この仕様書のスキーマに書かれた文字数・パターンなどの制約のうち、bancho.py が実際には検証していないものは、
+    各パラメータの説明に「bancho.py では検証しません」と明記しています。
+    互換実装では、そうした制約を理由に 422 を返さないようにしてください（正規のクライアントの要求を拒否しないため）。
+
+    ### 未実装のエンドポイント
+
+    `osu.py` には、次の 6 つのエンドポイントが **未実装** として記載されています。
+    ルートが存在しないため、いずれも **404** になります。
+
+    - `POST /web/osu-error.php`
+    - `POST /web/osu-session.php`
+    - `POST /web/osu-osz2-bmsubmit-post.php`
+    - `POST /web/osu-osz2-bmsubmit-upload.php`
+    - `GET /web/osu-osz2-bmsubmit-getid.php`
+    - `GET /web/osu-get-beatmap-topic.php`
+
+    ### 入力によって 500 になる箇所（bancho.py の既知の挙動）
+
+    | エンドポイント | 原因 |
+    |---|---|
+    | `/web/osu-getbeatmapinfo.php` | 譜面のステータスが -1（未提出）や 1（更新が必要）のとき、ステータス変換で `KeyError` |
+    | `/web/osu-search.php` | `r` が 1 または 6 のとき、ステータス変換で `KeyError` |
+    | `/web/lastfm.php` | `b` が `a` で始まり、その後ろが整数でないとき `ValueError` |
+    | `/web/osu-comment.php` | `a=post` で `target`・`starttime`・`comment` のどれかが欠けているとき `AssertionError` |
+    | `/web/osu-submit-modular-selector.php` | `score`（1 つ目）・`s`・`iv` の Base64 デコード失敗、IV が 32 バイトでない、鍵が 32 バイトでない（鍵が 32 バイトになるのは `osuver` が 8 文字のときだけ）などによる復号失敗 |
+    | `/web/osu-submit-modular-selector.php` | 復号後のスコアデータの要素が足りない・数値に変換できない・グレードが不正などで `IndexError` / `ValueError` / `KeyError` |
+    | `/web/osu-submit-modular-selector.php` | スコアデータのユーザー名が空で `IndexError` |
+    | `/web/osu-rate.php` | すでに評価済みのユーザーが `v` を付けて再送したとき、主キー `(userid, map_md5)` の重複で DB エラー |
+
+servers:
+  - url: https://osu.{domain}
+    description: osu! Web サーバー
+    variables:
+      domain:
+        default: ppy.sh
+        description: サーバーのドメイン。クライアントを `-devserver {domain}` で起動したときの値です。
+
+# 認証はすべて通常のクエリ・フォームのパラメータで行うため、securityScheme は使いません（info.description を参照）。
+security: []
+
+tags:
+  - name: Scores
+    description: スコアの送信とリプレイの取得
+  - name: Leaderboards
+    description: 譜面のリーダーボード
+  - name: Beatmaps
+    description: 譜面の情報・評価・お気に入り・ファイル取得
+  - name: Direct
+    description: osu!direct（ゲーム内の譜面検索とダウンロード）
+  - name: Social
+    description: フレンド・コメント・メッセージ
+  - name: Screenshots
+    description: スクリーンショットのアップロードと表示
+  - name: Updates
+    description: クライアントのアップデート確認と接続前の疎通確認
+  - name: Accounts
+    description: ゲーム内でのアカウント登録
+  - name: Misc
+    description: その他（季節背景・アンチチート用の通知・リダイレクトなど）
+
+paths:
+  /web/osu-screenshot.php:
+    $ref: './paths/screenshots.yaml#/uploadScreenshot'
+  /web/osu-getfriends.php:
+    $ref: './paths/social.yaml#/getFriends'
+  /web/osu-getbeatmapinfo.php:
+    $ref: './paths/beatmaps.yaml#/getBeatmapInfo'
+  /web/osu-getfavourites.php:
+    $ref: './paths/social.yaml#/getFavourites'
+  /web/osu-addfavourite.php:
+    $ref: './paths/social.yaml#/addFavourite'
+  /web/lastfm.php:
+    $ref: './paths/misc.yaml#/lastfm'
+  /web/osu-search.php:
+    $ref: './paths/direct.yaml#/directSearch'
+  /web/osu-search-set.php:
+    $ref: './paths/direct.yaml#/directSearchSet'
+  /web/osu-submit-modular-selector.php:
+    $ref: './paths/scores.yaml#/submitScore'
+  /web/osu-getreplay.php:
+    $ref: './paths/scores.yaml#/getReplay'
+  /web/osu-rate.php:
+    $ref: './paths/beatmaps.yaml#/rateBeatmap'
+  /web/osu-osz2-getscores.php:
+    $ref: './paths/leaderboards.yaml#/getScores'
+  /web/osu-comment.php:
+    $ref: './paths/social.yaml#/comment'
+  /web/osu-markasread.php:
+    $ref: './paths/social.yaml#/markAsRead'
+  /web/osu-getseasonal.php:
+    $ref: './paths/updates.yaml#/getSeasonal'
+  /web/bancho_connect.php:
+    $ref: './paths/updates.yaml#/banchoConnect'
+  /web/check-updates.php:
+    $ref: './paths/updates.yaml#/checkUpdates'
+  /beatmapsets/{id}:
+    $ref: './paths/misc.yaml#/redirectBeatmapset'
+  /beatmaps/{id}:
+    $ref: './paths/misc.yaml#/redirectBeatmap'
+  /beatmapsets/{id}/discussion:
+    $ref: './paths/misc.yaml#/redirectBeatmapsetDiscussion'
+  /community/forums/topics/{id}:
+    $ref: './paths/misc.yaml#/redirectForumTopic'
+  /ss/{screenshot_id}.{extension}:
+    $ref: './paths/screenshots.yaml#/getScreenshot'
+  /d/{map_set_id}:
+    $ref: './paths/beatmaps.yaml#/downloadBeatmapset'
+  /web/maps/{map_filename}:
+    $ref: './paths/beatmaps.yaml#/getUpdatedBeatmap'
+  /p/doyoureallywanttoaskpeppy:
+    $ref: './paths/misc.yaml#/doYouReallyWantToAskPeppy'
+  /users:
+    $ref: './paths/accounts.yaml#/registerAccount'
+  /difficulty-rating:
+    $ref: './paths/beatmaps.yaml#/difficultyRating'
+
+components:
+  parameters:
+    UsernameU:
+      $ref: './components/parameters.yaml#/UsernameU'
+    PasswordMd5H:
+      $ref: './components/parameters.yaml#/PasswordMd5H'
+    UsernameUs:
+      $ref: './components/parameters.yaml#/UsernameUs'
+    PasswordMd5Ha:
+      $ref: './components/parameters.yaml#/PasswordMd5Ha'
+    RedirectId:
+      $ref: './components/parameters.yaml#/RedirectId'
+  schemas:
+    Username:
+      $ref: './components/schemas.yaml#/Username'
+    PasswordMd5:
+      $ref: './components/schemas.yaml#/PasswordMd5'
+    Md5:
+      $ref: './components/schemas.yaml#/Md5'
+    VanillaMode:
+      $ref: './components/schemas.yaml#/VanillaMode'
+    NewlineDelimitedIds:
+      $ref: './components/schemas.yaml#/NewlineDelimitedIds'
+    RegistrationFormError:
+      $ref: './components/schemas.yaml#/RegistrationFormError'
+    CommentForm:
+      $ref: './components/schemas.yaml#/CommentForm'
+    HTTPValidationError:
+      $ref: './components/schemas.yaml#/HTTPValidationError'
+    ValidationErrorItem:
+      $ref: './components/schemas.yaml#/ValidationErrorItem'
+  responses:
+    EmptyOk:
+      $ref: './components/responses.yaml#/EmptyOk'
+    Unauthorized:
+      $ref: './components/responses.yaml#/Unauthorized'
+    ValidationError:
+      $ref: './components/responses.yaml#/ValidationError'
+    InternalServerError:
+      $ref: './components/responses.yaml#/InternalServerError'
+    RedirectToOfficial:
+      $ref: './components/responses.yaml#/RedirectToOfficial'

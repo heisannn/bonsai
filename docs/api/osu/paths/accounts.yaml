@@ -1,0 +1,110 @@
+# /users
+registerAccount:
+  post:
+    tags: [Accounts]
+    operationId: registerAccount
+    summary: ゲーム内でアカウントを登録する
+    description: |
+      ゲーム内の登録画面から呼ばれます。クライアントは、まず検証だけ（`check=1`）を呼び、問題が無ければ本登録（`check=0`）を呼びます。
+
+      **認証:** なし
+
+      **検証ルール**
+      | 対象 | ルール | 違反したときのメッセージ |
+      |---|---|---|
+      | ユーザー名 | 正規表現 `^[\w \[\]-]{2,15}$` に一致すること（英数字・`_`・空白・`[`・`]`・`-` の 2〜15 文字） | `Must be 2-15 characters in length.`（文字数だけでなく、使えない文字を含む場合もこのメッセージ） |
+      | ユーザー名 | `_` と空白は、どちらか片方だけ使える | `May contain "_" and " ", but not both.` |
+      | ユーザー名 | 禁止されている名前（設定 `DISALLOWED_NAMES`）ではないこと | `Disallowed username; pick another.` |
+      | ユーザー名 | 既存のユーザーと重複しないこと（上の 3 つに違反していないときだけ確認） | `Username already taken by another player.` |
+      | メールアドレス | 正規表現 `^[^@\s]{1,200}@[^@\s\.]{1,30}(?:\.[^@\.\s]{2,24})+$` に一致すること | `Invalid email syntax.` |
+      | メールアドレス | 既存のユーザーと重複しないこと（正規表現に一致したときだけ確認） | `Email already taken by another player.` |
+      | パスワード | 8〜32 文字 | `Must be 8-32 characters in length.` |
+      | パスワード | 使っている文字の種類が 4 種類以上（3 種類以下は不可） | `Must have more than 3 unique characters.` |
+      | パスワード | 禁止されているパスワード（設定 `DISALLOWED_PASSWORDS`）ではないこと。**小文字に変換してから比較するため、大文字・小文字を区別しません** | `That password was deemed too simple.` |
+
+      同じキーに複数の違反があれば、メッセージを `\n` でつないで要素 1 つの配列にします。
+
+      設定 `DISALLOW_INGAME_REGISTRATION` が有効なときは、検証の前に登録を拒否します。
+    parameters:
+      - name: X-Forwarded-For
+        in: header
+        required: true
+        description: クライアントの IP アドレス。登録時の位置情報（国）の判定に使います。
+        schema:
+          type: string
+        example: 203.0.113.10
+      - name: X-Real-IP
+        in: header
+        required: true
+        description: クライアントの IP アドレス。登録時の位置情報（国）の判定に使います。
+        schema:
+          type: string
+        example: 203.0.113.10
+    requestBody:
+      required: true
+      content:
+        application/x-www-form-urlencoded:
+          schema:
+            type: object
+            required: ['user[username]', 'user[user_email]', 'user[password]', check]
+            properties:
+              user[username]:
+                type: string
+                description: ユーザー名（`^[\w \[\]-]{2,15}$` に一致すること。違反は 400 の検証エラーとして返し、422 にはしません）
+                example: cookiezi
+              user[user_email]:
+                type: string
+                format: email
+                description: メールアドレス
+                example: cookiezi@example.com
+              user[password]:
+                type: string
+                format: password
+                description: '**平文** のパスワード'
+                example: Tr0ub4dor&3
+              check:
+                type: integer
+                description: '`0` なら実際にアカウントを作成します。それ以外は検証だけです。'
+                example: 1
+    responses:
+      '200':
+        description: 検証に成功した、またはアカウントを作成した
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum: [ok]
+            example: ok
+      '400':
+        description: |
+          必須の値が空（プレーンテキスト）、またはゲーム内登録が無効・検証エラー（JSON）。
+          なお FastAPI は必須のフォームフィールドの空文字列を「値が無い」として 422 にするため、
+          `Missing required params` は実際にはほぼ到達しません。
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum: [Missing required params]
+            example: Missing required params
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RegistrationFormError'
+            examples:
+              validationFailed:
+                summary: 検証エラー（各キーのメッセージは `\n` でつないで、要素 1 つの配列にする）
+                value:
+                  form_error:
+                    user:
+                      username:
+                        - "Username already taken by another player."
+                      password:
+                        - "Must be 8-32 characters in length.\nMust have more than 3 unique characters."
+              ingameRegistrationDisabled:
+                summary: ゲーム内登録が無効
+                value:
+                  form_error:
+                    user:
+                      password:
+                        - In-game registration is disabled. Please register on the website.
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'

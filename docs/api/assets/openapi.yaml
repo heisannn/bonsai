@@ -1,0 +1,175 @@
+openapi: 3.0.3
+info:
+  title: bancho.py assets.* ドメイン（静的アセット）
+  version: 1.0.0
+  description: |
+    osu! stable クライアントが `assets.{domain}`（公式では `assets.ppy.sh`）に送るリクエストの仕様です。
+    主に、スコア送信後に表示するメダル（実績）の画像を取得するために使われます。
+
+    ## bancho.py での実装
+    `assets.*` は **bancho.py のアプリケーションでは処理しません**（`init_api.py` に `assets.*` 用のルーターはありません）。
+    リバースプロキシが `{DATA_DIRECTORY}/assets` ディレクトリを静的ファイルとして配信します。
+
+    ### nginx（`ext/nginx.conf.example`）
+    ```nginx
+    location / {
+        default_type image/png;
+        root ${DATA_DIRECTORY}/assets;
+    }
+    ```
+
+    ### Caddy（`ext/Caddyfile`）
+    ```caddy
+    encode gzip
+    root * {$DATA_DIRECTORY}/assets
+    file_server
+    ```
+
+    ## ディレクトリ構成
+    bancho.py は起動時に `.data/assets/medals/client/` が無ければ作成し、
+    使用するメダル画像を `https://assets.ppy.sh/medals/client/{ファイル名}` から 1 つずつダウンロードします
+    （`app/utils.py` の `ACHIEVEMENTS_ASSETS_PATH` と `_download_achievement_images_osu`）。
+    そのため、配信されるファイルは実質的に次の形になります。
+
+    ```
+    {DATA_DIRECTORY}/assets/
+    └── medals/
+        └── client/
+            ├── osu-skill-pass-1.png
+            ├── osu-skill-pass-1@2x.png
+            ├── ...
+            └── all-intro-spunout@2x.png
+    ```
+
+    ## Content-Type
+    - nginx: 拡張子から MIME タイプを決めます。対応表に無い拡張子は `default_type image/png` により
+      `image/png` になります。
+    - Caddy: 拡張子から MIME タイプを決めます。`encode gzip` により圧縮されることがあります。
+servers:
+  - url: https://assets.{domain}
+    description: プライベートサーバー（`-devserver {domain}` で接続した場合）
+    variables:
+      domain:
+        default: ppy.sh
+        description: サーバーのベースドメイン（bancho.py の環境変数 `DOMAIN`）
+tags:
+  - name: Medals
+    description: メダル（実績）の画像
+  - name: Static
+    description: その他の静的ファイル
+paths:
+  /medals/client/{medal_filename}:
+    get:
+      tags: [Medals]
+      operationId: getClientMedalImage
+      summary: メダル（実績）の画像を取得する
+      description: |
+        スコア送信のレスポンス（`osu.{domain}` の `POST /web/osu-submit-modular-selector.php`）に含まれる
+        `achievements-new:{file}+{name}+{desc}/...` の `file`（例: `osu-skill-pass-1`。拡張子なし。
+        DB の `achievements.file` 列の値）をもとに、クライアントがメダル画像を取得します。
+        ファイル名は `{file}.png`、高解像度表示では `{file}@2x.png` です。
+
+        bancho.py がダウンロードするファイル名は次のとおりです（`{res}` は空文字列または `@2x`）。
+        - `{mode}-skill-pass-{n}{res}.png` / `{mode}-skill-fc-{n}{res}.png`
+          - `mode`: `osu`, `taiko`, `fruits`, `mania`
+          - `n`: `osu` は 1〜10、それ以外は 1〜8
+        - `osu-combo-{combo}{res}.png`（`combo`: 500, 750, 1000, 2000）
+        - `all-intro-{mod}{res}.png`
+          - `mod`: `suddendeath`, `hidden`, `perfect`, `hardrock`, `doubletime`, `flashlight`,
+            `easy`, `nofail`, `nightcore`, `halftime`, `spunout`
+      parameters:
+        - name: medal_filename
+          in: path
+          required: true
+          description: メダル画像のファイル名
+          schema:
+            type: string
+            pattern: '^[a-z0-9-]+(@2x)?\.png$'
+          examples:
+            skillPass:
+              summary: osu! の 5 星パス
+              value: osu-skill-pass-5.png
+            skillFcHiDpi:
+              summary: mania の 3 星 FC（高解像度）
+              value: mania-skill-fc-3@2x.png
+            combo:
+              summary: 1000 コンボ
+              value: osu-combo-1000.png
+            modIntro:
+              summary: Hidden の初回使用
+              value: all-intro-hidden.png
+      responses:
+        '200':
+          $ref: '#/components/responses/PngImage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /{file_path}:
+    get:
+      tags: [Static]
+      operationId: getStaticAsset
+      summary: 任意の静的ファイルを取得する
+      description: |
+        `{DATA_DIRECTORY}/assets` 以下のファイルを、そのままのパスで返します。
+        `file_path` は `/` を含む任意のパスに一致します（OpenAPI 3.0 では `/` を含むパスパラメータを
+        表現できないため、ここでは 1 セグメントとして記載しています）。
+
+        ディレクトリ一覧は返しません（nginx は `autoindex` が無効、Caddy は `browse` 未指定のため）。
+
+        - nginx でディレクトリ（例: `medals/client/`）を末尾の `/` 付きで要求すると、`index` ファイルが無く
+          `autoindex` も無効なため **403 Forbidden** になります。
+        - ディレクトリを末尾の `/` なしで要求すると（例: `medals/client`）、`/` を付けた URL への
+          **301 Moved Permanently** になります。
+      parameters:
+        - name: file_path
+          in: path
+          required: true
+          description: '`{DATA_DIRECTORY}/assets` からの相対パス'
+          schema:
+            type: string
+          example: medals/client/osu-combo-500.png
+      responses:
+        '200':
+          description: ファイルの中身です。Content-Type は拡張子から決まります。
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '301':
+          description: |
+            ディレクトリを末尾の `/` なしで要求した場合です（nginx）。`Location` は末尾に `/` を付けた URL です。
+          headers:
+            Location:
+              description: 末尾に `/` を付けたディレクトリの URL。
+              schema:
+                type: string
+              example: https://assets.ppy.sh/medals/client/
+        '403':
+          description: |
+            ディレクトリを要求した場合です（nginx。`index` ファイルが無く `autoindex` も無効なため）。
+            本文はリバースプロキシ既定のエラーページです。
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  responses:
+    PngImage:
+      description: PNG 画像です。
+      content:
+        image/png:
+          schema:
+            type: string
+            format: binary
+    NotFound:
+      description: ファイルが存在しない場合です。本文はリバースプロキシ既定のエラーページです。
+      content:
+        text/html:
+          schema:
+            type: string

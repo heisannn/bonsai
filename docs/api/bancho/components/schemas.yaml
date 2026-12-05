@@ -1,0 +1,84 @@
+LoginRequest:
+  type: string
+  description: |
+    ログイン時の本文です。UTF-8 のテキストで、改行（`\n`）で区切った 3 行から成ります。
+    末尾の改行は取り除いてから解析します。
+
+    ```text
+    {username}
+    {password_md5}
+    {osu_version}|{utc_offset}|{display_city}|{client_hashes}|{pm_private}
+    ```
+
+    | 行 | フィールド | 内容 |
+    |---|---|---|
+    | 1 | `username` | ユーザー名（そのまま） |
+    | 2 | `password_md5` | パスワードの MD5 を 32 桁の小文字 hex にしたもの |
+    | 3 | `osu_version` | `^b(?P<date>\d{8})(?:\.(?P<revision>\d))?(?P<stream>beta\|cuttingedge\|dev\|tourney)?$` に一致する文字列。stream を省略すると `stable`。例: `b20231030`, `b20231030.2cuttingedge` |
+    | 3 | `utc_offset` | UTC からの時差（時間単位の整数）。`USER_PRESENCE` では +24 して u8 で送る |
+    | 3 | `display_city` | `1` なら都市名を表示する |
+    | 3 | `client_hashes` | 下記を参照 |
+    | 3 | `pm_private` | `1` ならフレンド以外からの DM を拒否する |
+
+    3 行目は `|` で最大 5 つに分割します（5 つ目以降の `|` は `pm_private` 側に含まれます）。
+
+    `client_hashes` は末尾が `:` で終わる文字列です。末尾の 1 文字を削ってから `:` で 5 つに分割します。
+
+    ```text
+    {osu_path_md5}:{adapters}:{adapters_md5}:{uninstall_md5}:{disk_signature_md5}:
+    ```
+
+    - `osu_path_md5`: osu! のインストールパスの MD5
+    - `adapters`: ネットワークアダプターの MAC アドレスを `.` で連結し、末尾に `.` を付けたもの。
+      Wine 環境では固定の文字列 `runningunderwine`（bancho.py の `WINE_ADAPTER_SENTINEL`）になり、
+      この場合は末尾の `.` の確認（`invalid-adapters`）を行いません。
+    - `adapters_md5`: `adapters` の MD5
+    - `uninstall_md5`: アンインストール ID の MD5
+    - `disk_signature_md5`: ディスクシグネチャの MD5
+  example: |
+    heisannn
+    5f4dcc3b5aa765d61d8327deb882cf99
+    b20231030|9|0|0a1b2c3d4e5f60718293a4b5c6d7e8f9:00-15-5D-01-02-03.:1f2e3d4c5b6a79881726354a5b6c7d8e:9a8b7c6d5e4f30211203f4e5d6c7b8a9:aa11bb22cc33dd44ee55ff6677889900:|0
+PacketStream:
+  type: string
+  format: binary
+  description: |
+    Bancho パケットを 0 個以上連結したバイナリです（リトルエンディアン）。
+    各パケットは次の形式です。
+
+    ```text
+    [u16 packet_id][u8 compression][u32 length][payload: length bytes]
+    ```
+
+    - `compression` は読み込み時は無視し、書き込み時は 0 にします。
+    - パケット ID とペイロードの形式は `x-bancho-packets` 拡張を参照してください。
+ValidationErrorResponse:
+  type: object
+  description: FastAPI の検証エラーと同じ形式です。
+  required:
+    - detail
+  properties:
+    detail:
+      type: array
+      items:
+        $ref: "#/ValidationError"
+ValidationError:
+  type: object
+  required:
+    - loc
+    - msg
+    - type
+  properties:
+    loc:
+      type: array
+      description: 'エラーが発生した場所（例: `["header", "User-Agent"]`）。'
+      items:
+        oneOf:
+          - type: string
+          - type: integer
+    msg:
+      type: string
+      description: エラーメッセージ。
+    type:
+      type: string
+      description: エラーの種類。

@@ -1,0 +1,30 @@
+EmptyOk:
+  description: 成功（本文は空）
+Unauthorized:
+  description: |
+    認証失敗（本文は空）。プレイヤーがオンラインでない、またはパスワードの MD5 が一致しないときに返します。
+ValidationError:
+  description: パラメータの検証エラー（必須パラメータが無い、型・範囲・列挙値・文字数の制約違反）
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/HTTPValidationError'
+      example:
+        detail:
+          - loc: [query, u]
+            msg: Field required
+            type: missing
+            input: null
+InternalServerError:
+  description: |
+    bancho.py の実装上、特定の入力で例外が起きたときの 500 です（`info.description` の表を参照）。
+    互換実装で再現する必要はありません。
+RedirectToOfficial:
+  description: 公式サイトの同じパスへ転送します（本文は空）
+  headers:
+    Location:
+      description: '`https://osu.ppy.sh` ＋ リクエストのパス'
+      schema:
+        type: string
+        format: uri
+      example: https://osu.ppy.sh/beatmapsets/39804

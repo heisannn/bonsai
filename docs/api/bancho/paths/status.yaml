@@ -1,0 +1,50 @@
+online:
+  get:
+    tags:
+      - Status
+    operationId: getOnlineUsers
+    summary: オンラインのユーザーを表示する
+    description: |
+      **ブラウザ向けの診断ページです。osu! stable クライアントは使いません。**
+
+      `users:` と `bots:` に分けて、`({id}): {safe_name}` を 1 行ずつ表示する HTML を返します。
+      先頭に `/` へ戻るリンクがあります。
+
+      bancho.py ではセッションが 1 件も無いと 500 になりますが、通常はボットが常にいるため発生しません。
+    responses:
+      "200":
+        description: オンラインのユーザー一覧の HTML。
+        headers:
+          process-time:
+            $ref: "../components/headers.yaml#/ProcessTime"
+        content:
+          text/html:
+            schema:
+              type: string
+            example: "\n<!DOCTYPE html>\n<body style=\"font-family: monospace;  white-space: pre-wrap;\"><a href=\"/\">back</a>\nusers:\n(3): heisannn\nbots:\n(1): bot\n</body>\n</html>"
+matches:
+  get:
+    tags:
+      - Status
+    operationId: getMatches
+    summary: マルチプレイのマッチを表示する
+    description: |
+      **ブラウザ向けの診断ページです。osu! stable クライアントは使いません。**
+
+      `<a href="/">back</a>` の直後に `matches:` の行があり、その下にマッチごとに、
+      状態・ID・名前・ビートマップ・ホストを表示する HTML を返します。
+
+      状態は `ongoing`（進行中）または `idle` で、長いほうの 7 文字に合わせて左寄せで空白を補います
+      （`idle` は `idle   `）。ID は最大桁数に合わせて右寄せです。
+      本文は改行で始まり、`</body>` の後に `</html>` が続きます。
+    responses:
+      "200":
+        description: マッチ一覧の HTML。
+        headers:
+          process-time:
+            $ref: "../components/headers.yaml#/ProcessTime"
+        content:
+          text/html:
+            schema:
+              type: string
+            example: "\n<!DOCTYPE html>\n<body style=\"font-family: monospace;  white-space: pre-wrap;\"><a href=\"/\">back</a>\nmatches:\nongoing (1): heisannn's game\n-- beatmap: Artist - Title [Insane]\n-- host   : <3> heisannn\nidle    (2): another game\n-- beatmap: Artist - Title [Hard]\n-- host   : <4> someone\n</body>\n</html>"

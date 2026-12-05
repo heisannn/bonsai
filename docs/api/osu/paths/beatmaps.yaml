@@ -1,0 +1,287 @@
+# /web/osu-getbeatmapinfo.php
+getBeatmapInfo:
+  post:
+    tags: [Beatmaps]
+    operationId: getBeatmapInfo
+    summary: ローカルの譜面の情報をまとめて取得する
+    description: |
+      曲選択画面で、ローカルにある譜面の ID・ランク状態・自分のグレードをまとめて取得します。
+
+      **認証:** クエリの `u` + `h`（本文の解析より先に認証します）
+
+      **レスポンスの形式**（1 譜面 1 行、`\n` 区切り）
+
+      ```
+      {index}|{beatmap_id}|{set_id}|{md5}|{status}|{gradeOsu}|{gradeTaiko}|{gradeCatch}|{gradeMania}
+      ```
+
+      - `index`: リクエストの `Filenames` 配列の中での位置（0 始まり）。サーバーが知らない譜面は行ごと省きます。
+      - `status`: サーバー側のランク状態を osu!api の値に変換したものです。
+
+        | サーバー側の値 | 返す値 |
+        |---|---|
+        | 0（Pending） | 0 |
+        | 2（Ranked） | 1 |
+        | 3（Approved） | 2 |
+        | 4（Qualified） | 3 |
+        | 5（Loved） | 4 |
+
+        サーバー側の値が -1 や 1 だと変換できず、bancho.py では 500 になります。
+      - グレード 4 つ: 初期値は `N`（未プレイ）。プレイヤーの現在の vanilla モードで自己ベストのスコアがあれば、そのグレードになります。
+        グレードを持つのは現在のモードの列だけです。
+
+      `Ids` が空でなくても、ID 指定の結果は返しません（ログに残すだけです）。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UsernameU'
+      - $ref: '../components/parameters.yaml#/PasswordMd5H'
+    requestBody:
+      required: true
+      description: 生の JSON。`Content-Type` に関係なく本文を JSON として解析します。
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [Filenames, Ids]
+            properties:
+              Filenames:
+                type: array
+                description: '`.osu` ファイル名の配列'
+                items:
+                  type: string
+                example:
+                  - xi - FREEDOM DiVE (Nakagawa-Kanon) [FOUR DIMENSIONS].osu
+              Ids:
+                type: array
+                description: 譜面 ID の配列。bancho.py では結果に使いません。
+                items:
+                  type: integer
+                example: []
+    responses:
+      '200':
+        description: 譜面ごとの情報（パイプ区切り・改行区切り）
+        content:
+          text/plain:
+            schema:
+              type: string
+            example: "0|129891|39804|a5b99395a42bd55bc5eb1d2411cbdf8b|1|SH|N|N|N"
+      '400':
+        description: 本文が JSON として不正、または `Filenames`・`Ids` が欠けている（本文は空）
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+      '500':
+        $ref: '../components/responses.yaml#/InternalServerError'
+
+# /web/osu-rate.php
+rateBeatmap:
+  get:
+    tags: [Beatmaps]
+    operationId: rateBeatmap
+    summary: 譜面を評価する（または評価できるか確認する）
+    description: |
+      クリア後の評価画面で、評価できるかを確認したり、評価を送信したりします。
+
+      **認証:** クエリの `u` + `p`（`h` ではなく `p` です）
+
+      **`v` が無いとき**（確認だけ）
+      - 譜面がサーバーのキャッシュに無い: `no exist`
+      - Ranked 未満: `not ranked`
+      - まだ評価していない: `ok`
+      - 評価済み: `alreadyvoted\n{平均評価}`
+
+      **`v` があるとき**（評価を送信）
+      - 譜面の存在やステータスは確認せずに評価を保存し、`alreadyvoted\n{平均評価}` を返します。
+      - すでに評価済みのユーザーが `v` を付けて再送すると、主キー `(userid, map_md5)` の重複で DB エラーになり、bancho.py では **500** になります。
+
+      **平均評価**
+      - bancho.py では評価の取得がデフォルトのページング（1 ページ 50 件）のままなので、**最初の 50 件の評価だけ** から平均を計算します。
+      - 値は Python の float の文字列表現です（例: `8.5`、`9.0`）。
+    parameters:
+      - name: u
+        in: query
+        required: true
+        description: ユーザー名（URL エンコード）
+        schema:
+          $ref: '../components/schemas.yaml#/Username'
+      - name: p
+        in: query
+        required: true
+        description: パスワードの MD5
+        schema:
+          $ref: '../components/schemas.yaml#/PasswordMd5'
+      - name: c
+        in: query
+        required: true
+        description: 譜面の MD5（ちょうど 32 文字）
+        schema:
+          $ref: '../components/schemas.yaml#/Md5'
+      - name: v
+        in: query
+        required: false
+        description: 評価値（1〜10）。無ければ確認だけです。
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 10
+        example: 9
+    responses:
+      '200':
+        description: 確認または評価の結果
+        content:
+          text/plain:
+            schema:
+              type: string
+            examples:
+              ok:
+                summary: 評価できる
+                value: ok
+              alreadyVoted:
+                summary: 評価済み、または評価を送信した
+                value: "alreadyvoted\n8.5"
+              notRanked:
+                summary: Ranked 未満
+                value: not ranked
+              noExist:
+                summary: 譜面がキャッシュに無い
+                value: no exist
+      '401':
+        description: 認証失敗
+        content:
+          text/plain:
+            schema:
+              type: string
+              enum: [auth fail]
+            example: auth fail
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+      '500':
+        $ref: '../components/responses.yaml#/InternalServerError'
+
+# /web/maps/{map_filename}
+getUpdatedBeatmap:
+  get:
+    tags: [Beatmaps]
+    operationId: getUpdatedBeatmap
+    summary: 最新の .osu ファイルを取得する
+    description: |
+      曲選択画面の「譜面を更新」ボタンから、最新の `.osu` ファイルを取得するときに呼ばれます。
+      bancho.py はファイルを持たず、公式サーバーへ転送します。
+
+      **認証:** なし
+
+      - `Host` が `osu.ppy.sh` のとき（`-devserver` を使わずに接続している場合）は、転送するとループになるためエラー文を返します。
+      - それ以外は `https://osu.ppy.sh{生のパス}` へ転送します。
+    parameters:
+      - name: map_filename
+        in: path
+        required: true
+        description: '`.osu` のファイル名（URL エンコード）'
+        schema:
+          type: string
+        example: xi%20-%20FREEDOM%20DiVE%20(Nakagawa-Kanon)%20[FOUR%20DIMENSIONS].osu
+      - name: Host
+        in: header
+        required: true
+        description: リクエストの Host ヘッダ
+        schema:
+          type: string
+        example: osu.example.com
+    responses:
+      '200':
+        description: '`Host` が `osu.ppy.sh` のとき'
+        content:
+          text/plain:
+            schema:
+              type: string
+            example: bancho.py only supports the -devserver connection method
+      '301':
+        description: 公式サーバーの同じパスへ転送します（本文は空）
+        headers:
+          Location:
+            description: '`https://osu.ppy.sh` ＋ リクエストの生のパス（URL エンコードされたまま）'
+            schema:
+              type: string
+              format: uri
+            example: https://osu.ppy.sh/web/maps/xi%20-%20FREEDOM%20DiVE%20(Nakagawa-Kanon)%20[FOUR%20DIMENSIONS].osu
+      '422':
+        $ref: '../components/responses.yaml#/ValidationError'
+
+# /d/{map_set_id}
+downloadBeatmapset:
+  get:
+    tags: [Direct]
+    operationId: downloadBeatmapset
+    summary: 譜面セット（.osz）をダウンロードする
+    description: |
+      osu!direct から譜面セットをダウンロードするときに呼ばれます（公式の `osu.ppy.sh/d/*` に相当）。
+      bancho.py は譜面ミラーへ転送します。
+
+      **認証:** なし
+
+      - `map_set_id` の末尾が `n` なら「動画なし」です。
+      - 転送先は `{MIRROR_DOWNLOAD_ENDPOINT}/{set_id}?n={0 または 1}` です。
+        **`n=1` が動画あり、`n=0` が動画なし** という向きなので注意してください。
+    parameters:
+      - name: map_set_id
+        in: path
+        required: true
+        description: |
+          譜面セット ID。末尾に `n` を付けると動画なしになります。
+          bancho.py では形式を検証しません（任意の文字列を受け付け、末尾の `n` を取り除いた残りをそのまま転送先に入れます）。
+          互換実装では、形式を理由に 422 を返さないでください。
+        schema:
+          type: string
+        examples:
+          withVideo:
+            summary: 動画あり
+            value: '39804'
+          noVideo:
+            summary: 動画なし
+            value: 39804n
+    responses:
+      '301':
+        description: 譜面ミラーへ転送します（本文は空）
+        headers:
+          Location:
+            description: 譜面ミラーのダウンロード URL
+            schema:
+              type: string
+              format: uri
+            examples:
+              withVideo:
+                summary: '`/d/39804`（動画あり）'
+                value: https://api.nerinyan.moe/d/39804?n=1
+              noVideo:
+                summary: '`/d/39804n`（動画なし）'
+                value: https://api.nerinyan.moe/d/39804?n=0
+
+# /difficulty-rating
+difficultyRating:
+  post:
+    tags: [Beatmaps]
+    operationId: difficultyRating
+    summary: 難易度（星）の再計算を公式へ転送する
+    description: |
+      mods を変えたときの難易度（星）の再計算です。bancho.py は本文を読まずに公式サーバーへ転送します。
+      307 なので、クライアントはメソッドと本文をそのまま転送先に送り直します。
+
+      **認証:** なし
+    requestBody:
+      required: false
+      description: クライアントが送る本文。bancho.py では読まずにそのまま転送させます。
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+    responses:
+      '307':
+        description: 公式サーバーへ転送します（本文は空）
+        headers:
+          Location:
+            description: 転送先
+            schema:
+              type: string
+              format: uri
+            example: https://osu.ppy.sh/difficulty-rating

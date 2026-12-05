@@ -1,0 +1,21 @@
+ChoToken:
+  description: |
+    ログイン（`osu-token` 無しのリクエスト）のレスポンスにだけ付きます。
+
+    - 成功: 新しいセッショントークン（UUID4）。以降のリクエストで `osu-token` ヘッダーに入れます。
+    - 失敗: 次のいずれかの固定文字列。
+      `invalid-request`, `client-too-old`, `invalid-adapters`, `empty-adapters`,
+      `incorrect-credentials`, `user-already-logged-in`, `no`, `contact-staff`, `login-failed`
+
+    パケット送受信のレスポンスには付きません。
+  schema:
+    type: string
+  example: 0f8fad5b-d9cb-469f-a165-70867728950e
+ProcessTime:
+  description: |
+    サーバーでの処理時間（ミリ秒）を表す文字列です。`MetricsMiddleware` が付けます。
+    `Client is stupppod` のレスポンスと未処理例外による 500 には付きません
+    （`http_middleware` と `ServerErrorMiddleware` が `MetricsMiddleware` より外側にあるため）。
+  schema:
+    type: string
+  example: "1.23"

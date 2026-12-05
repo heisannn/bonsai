@@ -1,0 +1,104 @@
+UserAgent:
+  name: User-Agent
+  in: header
+  required: true
+  description: 値は厳密に `osu!` でなければなりません。違う場合は 422 を返します。
+  schema:
+    type: string
+    enum:
+      - osu!
+OsuToken:
+  name: osu-token
+  in: header
+  required: false
+  description: |
+    ログイン成功時に `cho-token` レスポンスヘッダーで受け取ったセッショントークン（UUID4）です。
+    **このヘッダーが無ければログイン、あればパケット送受信として扱います。**
+  schema:
+    type: string
+    format: uuid
+  example: 0f8fad5b-d9cb-469f-a165-70867728950e
+CFConnectingIP:
+  name: CF-Connecting-IP
+  in: header
+  required: false
+  description: Cloudflare が付けるクライアント IP です。IP の解決で最優先に使います。
+  schema:
+    type: string
+  example: 203.0.113.10
+XForwardedFor:
+  name: X-Forwarded-For
+  in: header
+  required: false
+  description: |
+    `CF-Connecting-IP` が無い場合は **必須** です（無いと `X-Real-IP` があっても 500）。
+    `,` 区切りで 2 要素以上あれば先頭の要素を（空白を取り除かずに）使い、1 要素だけなら `X-Real-IP` を使います。
+  schema:
+    type: string
+  example: 203.0.113.10, 10.0.0.1
+XRealIP:
+  name: X-Real-IP
+  in: header
+  required: false
+  description: |
+    `CF-Connecting-IP` が無く、`X-Forwarded-For` が 1 要素だけの場合に使います（nginx 向け）。
+    `X-Forwarded-For` が無い場合は使われません（500 になります）。
+  schema:
+    type: string
+  example: 203.0.113.10
+CFIPCountry:
+  name: CF-IPCountry
+  in: header
+  required: false
+  description: |
+    ログイン時の位置情報に使う国コード（ISO 3166-1 alpha-2）です。
+    `CF-IPLatitude`、`CF-IPLongitude` と 3 つ揃っている場合だけ使います。
+    位置情報ヘッダーが無い場合、bancho.py は `http://ip-api.com/line/{ip}` に問い合わせます。
+    IP がプライベートアドレスの場合は、IP を付けずに `http://ip-api.com/line/` に問い合わせます
+    （ip-api はサーバー自身のグローバル IP の位置情報を返します）。
+    国コードが bancho.py の対応表に無い（例: `T1`）と 500 になります。
+  schema:
+    type: string
+  example: JP
+CFIPLatitude:
+  name: CF-IPLatitude
+  in: header
+  required: false
+  description: ログイン時の位置情報に使う緯度です。浮動小数点数として解釈できないと 500 になります。
+  schema:
+    type: string
+  example: "35.6895"
+CFIPLongitude:
+  name: CF-IPLongitude
+  in: header
+  required: false
+  description: ログイン時の位置情報に使う経度です。浮動小数点数として解釈できないと 500 になります。
+  schema:
+    type: string
+  example: "139.6917"
+XCountryCode:
+  name: X-Country-Code
+  in: header
+  required: false
+  description: |
+    Cloudflare を使わない構成（nginx の GeoIP 等）向けの国コードです。
+    `X-Latitude`、`X-Longitude` と 3 つ揃っている場合だけ使います。
+  schema:
+    type: string
+  example: JP
+XLatitude:
+  name: X-Latitude
+  in: header
+  required: false
+  description: Cloudflare を使わない構成向けの緯度です。
+  schema:
+    type: string
+  example: "35.6895"
+XLongitude:
+  name: X-Longitude
+  in: header
+  required: false
+  description: Cloudflare を使わない構成向けの経度です。
+  schema:
+    type: string
+  example: "139.6917"
