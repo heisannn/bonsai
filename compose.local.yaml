@@ -1,0 +1,22 @@
+# Local OrbStack override for connecting osu! stable (-devserver bonsai.orb.local)
+# over standard HTTPS (443) and HTTP (80) with automatic *.orb.local DNS & TLS,
+# avoiding any host port 443 conflict (e.g. Tailscale).
+# Usage:
+#   docker compose -f compose.yaml -f compose.local.yaml up -d --build
+services:
+  bancho:
+    environment:
+      DOMAIN: ${DOMAIN:-bonsai.orb.local}
+
+  osu:
+    environment:
+      DOMAIN: ${DOMAIN:-bonsai.orb.local}
+
+  proxy:
+    ports: !override
+      - "${PROXY_PORT:-8080}:80"
+    environment:
+      DOMAIN: ${DOMAIN:-bonsai.orb.local}
+    labels:
+      dev.orbstack.domains: "c.bonsai.orb.local,ce.bonsai.orb.local,c4.bonsai.orb.local,c5.bonsai.orb.local,c6.bonsai.orb.local,osu.bonsai.orb.local,b.bonsai.orb.local,a.bonsai.orb.local,assets.bonsai.orb.local"
+      dev.orbstack.http-port: "80"
