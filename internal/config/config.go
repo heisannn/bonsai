@@ -1,0 +1,113 @@
+// Package config loads service configuration from environment variables.
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+)
+
+// Config is shared by every bonsai service; each reads only the fields it needs.
+type Config struct {
+	ListenAddr  string     // LISTEN_ADDR
+	Domain      string     // DOMAIN
+	DatabaseURL string     // DATABASE_URL
+	DataDir     string     // DATA_DIR: replays, screenshots, avatars, .osu files
+	LogLevel    slog.Level // LOG_LEVEL: debug, info, warn, error
+	LogFormat   string     // LOG_FORMAT: json or text
+
+	MirrorSearchURL   string // MIRROR_SEARCH_URL
+	MirrorDownloadURL string // MIRROR_DOWNLOAD_URL
+
+	OfficialOsuURL      string // OFFICIAL_OSU_URL
+	OfficialBeatmapsURL string // OFFICIAL_BEATMAPS_URL
+	RedirectOsuURLs     bool   // REDIRECT_OSU_URLS
+
+	DisallowIngameRegistration bool // DISALLOW_INGAME_REGISTRATION
+
+	SeasonalBGs        []string // SEASONAL_BGS, comma-separated URLs
+	MenuIconURL        string   // MENU_ICON_URL
+	MenuIconOnclickURL string   // MENU_ICON_ONCLICK_URL
+	WelcomeMessage     string   // WELCOME_MESSAGE
+}
+
+// Default returns the configuration used for unset variables.
+func Default() Config {
+	return Config{
+		ListenAddr:          ":8080",
+		Domain:              "localhost",
+		DataDir:             "data",
+		LogLevel:            slog.LevelInfo,
+		LogFormat:           "json",
+		MirrorSearchURL:     "https://catboy.best/api/search",
+		MirrorDownloadURL:   "https://catboy.best/d",
+		OfficialOsuURL:      "https://osu.ppy.sh",
+		OfficialBeatmapsURL: "https://b.ppy.sh",
+		RedirectOsuURLs:     true,
+	}
+}
+
+// LoadFromEnv reads the configuration through getenv (os.Getenv in production).
+// Unset or empty variables keep their Default value.
+func LoadFromEnv(getenv func(string) string) (Config, error) {
+	c := Default()
+	str := func(key string, dst *string) {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			*dst = v
+		}
+	}
+	var errs []string
+	boolean := func(key string, dst *bool) {
+		v := strings.TrimSpace(getenv(key))
+		if v == "" {
+			return
+		}
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %q is not a boolean", key, v))
+			return
+		}
+		*dst = b
+	}
+
+	str("LISTEN_ADDR", &c.ListenAddr)
+	str("DOMAIN", &c.Domain)
+	str("DATABASE_URL", &c.DatabaseURL)
+	str("DATA_DIR", &c.DataDir)
+	if v := strings.TrimSpace(getenv("LOG_LEVEL")); v != "" {
+		var lvl slog.Level
+		if err := lvl.UnmarshalText([]byte(v)); err != nil {
+			errs = append(errs, fmt.Sprintf("LOG_LEVEL: %q is not a valid log level", v))
+		} else {
+			c.LogLevel = lvl
+		}
+	}
+	if v := strings.ToLower(strings.TrimSpace(getenv("LOG_FORMAT"))); v != "" {
+		switch v {
+		case "json", "text":
+			c.LogFormat = v
+		default:
+			errs = append(errs, fmt.Sprintf("LOG_FORMAT: %q must be json or text", v))
+		}
+	}
+	str("MIRROR_SEARCH_URL", &c.MirrorSearchURL)
+	str("MIRROR_DOWNLOAD_URL", &c.MirrorDownloadURL)
+	str("OFFICIAL_OSU_URL", &c.OfficialOsuURL)
+	str("OFFICIAL_BEATMAPS_URL", &c.OfficialBeatmapsURL)
+	boolean("REDIRECT_OSU_URLS", &c.RedirectOsuURLs)
+	boolean("DISALLOW_INGAME_REGISTRATION", &c.DisallowIngameRegistration)
+	for _, bg := range strings.Split(getenv("SEASONAL_BGS"), ",") {
+		if bg = strings.TrimSpace(bg); bg != "" {
+			c.SeasonalBGs = append(c.SeasonalBGs, bg)
+		}
+	}
+	str("MENU_ICON_URL", &c.MenuIconURL)
+	str("MENU_ICON_ONCLICK_URL", &c.MenuIconOnclickURL)
+	c.WelcomeMessage = getenv("WELCOME_MESSAGE")
+
+	if len(errs) > 0 {
+		return Config{}, fmt.Errorf("config: %s", strings.Join(errs, "; "))
+	}
+	return c, nil
+}

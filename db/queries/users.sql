@@ -1,0 +1,34 @@
+-- name: GetUserByID :one
+SELECT * FROM users WHERE id = $1;
+
+-- name: GetUserBySafeName :one
+SELECT * FROM users WHERE safe_name = $1;
+
+-- name: GetUserByEmail :one
+SELECT * FROM users WHERE email = $1;
+
+-- name: ListUsersByIDs :many
+SELECT * FROM users WHERE id = ANY(@ids::int[]) ORDER BY id;
+
+-- name: UsernameExists :one
+SELECT EXISTS (SELECT 1 FROM users WHERE safe_name = $1);
+
+-- name: EmailExists :one
+SELECT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(@email::text));
+
+-- name: CreateUser :one
+INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING *;
+
+-- name: UpdateUserPrivileges :exec
+UPDATE users SET privileges = $2, updated_at = now() WHERE id = $1;
+
+-- name: UpdateUserCountry :exec
+UPDATE users SET country = $2, updated_at = now() WHERE id = $1;
+
+-- name: UpdateUserSilenceEnd :exec
+UPDATE users SET silence_end = $2, updated_at = now() WHERE id = $1;
+
+-- name: UpdateUserPassword :exec
+UPDATE users SET pw_bcrypt = $2, updated_at = now() WHERE id = $1;

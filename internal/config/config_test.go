@@ -1,0 +1,72 @@
+package config
+
+import (
+	"log/slog"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestLoadFromEnvDefaults(t *testing.T) {
+	c, err := LoadFromEnv(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c, Default()) {
+		t.Fatalf("got %+v, want defaults", c)
+	}
+}
+
+func TestLoadFromEnvOverrides(t *testing.T) {
+	c, err := LoadFromEnv(env(map[string]string{
+		"LISTEN_ADDR":                  ":9000",
+		"DOMAIN":                       "example.com",
+		"DATABASE_URL":                 "postgres://x",
+		"DATA_DIR":                     "/data",
+		"LOG_LEVEL":                    "debug",
+		"LOG_FORMAT":                   "text",
+		"MIRROR_SEARCH_URL":            "https://m/search",
+		"MIRROR_DOWNLOAD_URL":          "https://m/d",
+		"OFFICIAL_OSU_URL":             "https://o",
+		"OFFICIAL_BEATMAPS_URL":        "https://b",
+		"REDIRECT_OSU_URLS":            "false",
+		"DISALLOW_INGAME_REGISTRATION": "1",
+		"SEASONAL_BGS":                 " https://a.png, ,https://b.png ",
+		"MENU_ICON_URL":                "https://icon",
+		"MENU_ICON_ONCLICK_URL":        "https://click",
+		"WELCOME_MESSAGE":              "  hi  ",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Config{
+		ListenAddr: ":9000", Domain: "example.com", DatabaseURL: "postgres://x", DataDir: "/data",
+		LogLevel: slog.LevelDebug, LogFormat: "text",
+		MirrorSearchURL: "https://m/search", MirrorDownloadURL: "https://m/d",
+		OfficialOsuURL: "https://o", OfficialBeatmapsURL: "https://b",
+		RedirectOsuURLs: false, DisallowIngameRegistration: true,
+		SeasonalBGs: []string{"https://a.png", "https://b.png"},
+		MenuIconURL: "https://icon", MenuIconOnclickURL: "https://click", WelcomeMessage: "  hi  ",
+	}
+	if !reflect.DeepEqual(c, want) {
+		t.Fatalf("got  %+v\nwant %+v", c, want)
+	}
+}
+
+func TestLoadFromEnvBadBool(t *testing.T) {
+	_, err := LoadFromEnv(env(map[string]string{"REDIRECT_OSU_URLS": "maybe", "DISALLOW_INGAME_REGISTRATION": "nah"}))
+	if err == nil || !strings.Contains(err.Error(), "REDIRECT_OSU_URLS") || !strings.Contains(err.Error(), "DISALLOW_INGAME_REGISTRATION") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadFromEnvBadLogConfig(t *testing.T) {
+	_, err := LoadFromEnv(env(map[string]string{"LOG_LEVEL": "verbose", "LOG_FORMAT": "xml"}))
+	if err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") || !strings.Contains(err.Error(), "LOG_FORMAT") {
+		t.Fatalf("err = %v", err)
+	}
+}
