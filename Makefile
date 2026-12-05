@@ -1,0 +1,52 @@
+COMPOSE := docker compose -f compose.yaml -f compose.local.yaml
+OSU_APP ?= $(HOME)/Applications/Sikarugir/osu-stable.app
+OSU_PLIST := $(OSU_APP)/Contents/Info.plist
+DEV_DOMAIN ?= bonsai.orb.local
+
+.PHONY: help up down logs ps dev official client-local client-official client-status generate test
+
+help: ## Show available targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+up: ## Build and start local bonsai server (OrbStack *.bonsai.orb.local HTTPS)
+	$(COMPOSE) up -d --build --wait
+
+down: ## Stop local bonsai server containers
+	$(COMPOSE) down
+
+logs: ## Tail bancho and osu service logs
+	$(COMPOSE) logs -f bancho osu
+
+ps: ## Show container status
+	$(COMPOSE) ps
+
+dev: up client-local ## Start local server and point osu-stable.app to bonsai
+
+official: client-official ## Point osu-stable.app back to official Bancho
+
+client-local: ## Set osu-stable.app Program Flags to -devserver $(DEV_DOMAIN)
+	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
+	/usr/libexec/PlistBuddy -c "Set ':Program Flags' '-devserver $(DEV_DOMAIN)'" "$(OSU_PLIST)"
+	plutil -lint "$(OSU_PLIST)" >/dev/null
+	@$(MAKE) --no-print-directory client-status
+
+client-official: ## Clear osu-stable.app Program Flags to connect to official Bancho
+	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
+	/usr/libexec/PlistBuddy -c "Set ':Program Flags' ''" "$(OSU_PLIST)"
+	plutil -lint "$(OSU_PLIST)" >/dev/null
+	@$(MAKE) --no-print-directory client-status
+
+client-status: ## Show current osu-stable.app server target
+	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
+	@flags=$$(/usr/libexec/PlistBuddy -c "Print ':Program Flags'" "$(OSU_PLIST)"); \
+	if [ -z "$$flags" ]; then \
+		echo "osu-stable.app -> official (Program Flags: empty)"; \
+	else \
+		echo "osu-stable.app -> local (Program Flags: $$flags)"; \
+	fi
+
+generate: ## Regenerate OpenAPI and sqlc code
+	go generate ./...
+
+test: ## Run Go unit tests with race detector
+	go test -race ./...
