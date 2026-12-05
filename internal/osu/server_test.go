@@ -1,0 +1,999 @@
+package osu
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/labstack/echo/v5"
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/heisannn/bonsai/internal/auth"
+	"github.com/heisannn/bonsai/internal/config"
+	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/osu/rijndael"
+)
+
+// fakeDB is an in-memory sqlc.Querier. Queries the tests do not expect hit
+// the nil embedded interface and panic.
+type fakeDB struct {
+	sqlc.Querier
+
+	mu          sync.Mutex
+	users       map[int32]sqlc.User
+	sessions    map[int32]sqlc.BanchoSession
+	sets        map[int32]sqlc.Beatmapset
+	maps        []sqlc.Beatmap
+	scores      []sqlc.Score
+	stats       map[[2]int32]sqlc.UserStat
+	friends     map[int32][]int32
+	favourites  map[int32][]int32
+	ratings     map[string]map[int32]int16
+	comments    []sqlc.Comment
+	statsModes  []int16
+	dmReads     []sqlc.MarkDirectMessagesReadParams
+	replayViews int
+}
+
+func newFakeDB() *fakeDB {
+	return &fakeDB{
+		users:      map[int32]sqlc.User{},
+		sessions:   map[int32]sqlc.BanchoSession{},
+		sets:       map[int32]sqlc.Beatmapset{},
+		stats:      map[[2]int32]sqlc.UserStat{},
+		friends:    map[int32][]int32{},
+		favourites: map[int32][]int32{},
+		ratings:    map[string]map[int32]int16{},
+	}
+}
+
+func (f *fakeDB) GetUserBySafeName(_ context.Context, safe string) (sqlc.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.users {
+		if u.SafeName == safe {
+			return u, nil
+		}
+	}
+	return sqlc.User{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetUserByID(_ context.Context, id int32) (sqlc.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u, ok := f.users[id]; ok {
+		return u, nil
+	}
+	return sqlc.User{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetLatestSessionByUser(_ context.Context, id int32) (sqlc.BanchoSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if s, ok := f.sessions[id]; ok {
+		return s, nil
+	}
+	return sqlc.BanchoSession{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) DeleteSessionsByUser(_ context.Context, id int32) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.sessions, id)
+	return nil
+}
+
+func (f *fakeDB) UsernameExists(ctx context.Context, safe string) (bool, error) {
+	_, err := f.GetUserBySafeName(ctx, safe)
+	return err == nil, nil
+}
+
+func (f *fakeDB) EmailExists(_ context.Context, email string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.users {
+		if strings.EqualFold(u.Email, email) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeDB) CreateUser(_ context.Context, p sqlc.CreateUserParams) (sqlc.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := sqlc.User{ID: int32(len(f.users) + 5000), Name: p.Name, SafeName: p.SafeName, Email: p.Email,
+		PwBcrypt: p.PwBcrypt, Privileges: p.Privileges, Country: p.Country}
+	f.users[u.ID] = u
+	return u, nil
+}
+
+func (f *fakeDB) CreateUserStats(_ context.Context, p sqlc.CreateUserStatsParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statsModes = p.Modes
+	for _, m := range p.Modes {
+		k := [2]int32{p.UserID, int32(m)}
+		if _, ok := f.stats[k]; !ok {
+			f.stats[k] = sqlc.UserStat{UserID: p.UserID, Mode: m}
+		}
+	}
+	return nil
+}
+
+func (f *fakeDB) UpdateUserPrivileges(_ context.Context, p sqlc.UpdateUserPrivilegesParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[p.ID]
+	u.Privileges = p.Privileges
+	f.users[p.ID] = u
+	return nil
+}
+
+func (f *fakeDB) ListFriendIDs(_ context.Context, id int32) ([]int32, error) {
+	return f.friends[id], nil
+}
+
+func (f *fakeDB) ListFavouriteSetIDs(_ context.Context, id int32) ([]int32, error) {
+	return f.favourites[id], nil
+}
+
+func (f *fakeDB) AddFavourite(_ context.Context, p sqlc.AddFavouriteParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.favourites[p.UserID], p.SetID) {
+		return 0, nil
+	}
+	f.favourites[p.UserID] = append(f.favourites[p.UserID], p.SetID)
+	return 1, nil
+}
+
+func (f *fakeDB) MarkDirectMessagesRead(_ context.Context, p sqlc.MarkDirectMessagesReadParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dmReads = append(f.dmReads, p)
+	return nil
+}
+
+func (f *fakeDB) CreateComment(_ context.Context, p sqlc.CreateCommentParams) (sqlc.Comment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cm := sqlc.Comment{ID: int64(len(f.comments) + 1), TargetID: p.TargetID, TargetType: p.TargetType,
+		UserID: p.UserID, TimeMs: p.TimeMs, Comment: p.Comment, Colour: p.Colour}
+	f.comments = append(f.comments, cm)
+	return cm, nil
+}
+
+func (f *fakeDB) ListComments(_ context.Context, p sqlc.ListCommentsParams) ([]sqlc.ListCommentsRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var rows []sqlc.ListCommentsRow
+	for _, cm := range f.comments {
+		want := map[string]int64{"replay": p.ScoreID, "map": p.MapID, "song": p.SetID}[cm.TargetType]
+		if cm.TargetID == want {
+			u := f.users[cm.UserID]
+			rows = append(rows, sqlc.ListCommentsRow{Comment: cm, UserName: u.Name, UserPrivileges: u.Privileges})
+		}
+	}
+	return rows, nil
+}
+
+func (f *fakeDB) GetBeatmapByMD5(_ context.Context, md5 string) (sqlc.Beatmap, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, bm := range f.maps {
+		if bm.Md5 == md5 {
+			return bm, nil
+		}
+	}
+	return sqlc.Beatmap{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetBeatmapByID(_ context.Context, id int32) (sqlc.Beatmap, error) {
+	for _, bm := range f.maps {
+		if bm.ID == id {
+			return bm, nil
+		}
+	}
+	return sqlc.Beatmap{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetBeatmapByFilename(_ context.Context, name string) (sqlc.Beatmap, error) {
+	for _, bm := range f.maps {
+		if bm.Filename == name {
+			return bm, nil
+		}
+	}
+	return sqlc.Beatmap{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) ListBeatmapsByFilenames(_ context.Context, names []string) ([]sqlc.Beatmap, error) {
+	var out []sqlc.Beatmap
+	for _, bm := range f.maps {
+		if slices.Contains(names, bm.Filename) {
+			out = append(out, bm)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDB) GetBeatmapset(_ context.Context, id int32) (sqlc.Beatmapset, error) {
+	if s, ok := f.sets[id]; ok {
+		return s, nil
+	}
+	return sqlc.Beatmapset{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) IncrementBeatmapPlays(_ context.Context, p sqlc.IncrementBeatmapPlaysParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.maps {
+		if f.maps[i].Md5 == p.Md5 {
+			f.maps[i].Plays++
+			if p.Passed {
+				f.maps[i].Passes++
+			}
+		}
+	}
+	return nil
+}
+
+func (f *fakeDB) GetAverageRating(_ context.Context, md5 string) (float64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var sum, n float64
+	for _, r := range f.ratings[md5] {
+		sum += float64(r)
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return sum / n, nil
+}
+
+func (f *fakeDB) HasRated(_ context.Context, p sqlc.HasRatedParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.ratings[p.MapMd5][p.UserID]
+	return ok, nil
+}
+
+func (f *fakeDB) UpsertRating(_ context.Context, p sqlc.UpsertRatingParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ratings[p.MapMd5] == nil {
+		f.ratings[p.MapMd5] = map[int32]int16{}
+	}
+	f.ratings[p.MapMd5][p.UserID] = p.Rating
+	return nil
+}
+
+func (f *fakeDB) unrestricted(id int32) bool {
+	return auth.Privileges(f.users[id].Privileges).Has(auth.PrivUnrestricted)
+}
+
+func (f *fakeDB) ListMapLeaderboard(_ context.Context, p sqlc.ListMapLeaderboardParams) ([]sqlc.ListMapLeaderboardRow, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var rows []sqlc.ListMapLeaderboardRow
+	for _, sc := range f.scores {
+		u := f.users[sc.UserID]
+		if sc.MapMd5 != p.MapMd5 || sc.Mode != p.Mode || sc.Status != 2 || !f.unrestricted(sc.UserID) {
+			continue
+		}
+		if p.Mods != nil && sc.Mods != *p.Mods || p.Country != nil && u.Country != *p.Country {
+			continue
+		}
+		if p.FriendsOnly && sc.UserID != p.ViewerID && !slices.Contains(f.friends[p.ViewerID], sc.UserID) {
+			continue
+		}
+		rows = append(rows, sqlc.ListMapLeaderboardRow{Score: sc, UserName: u.Name, UserCountry: u.Country})
+	}
+	slices.SortFunc(rows, func(a, b sqlc.ListMapLeaderboardRow) int { return int(b.Score.Score - a.Score.Score) })
+	return rows[:min(len(rows), int(p.MaxRows))], nil
+}
+
+func (f *fakeDB) GetBestScore(_ context.Context, p sqlc.GetBestScoreParams) (sqlc.Score, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, sc := range slices.Backward(f.scores) {
+		if sc.UserID == p.UserID && sc.MapMd5 == p.MapMd5 && sc.Mode == p.Mode && sc.Status == 2 {
+			return sc, nil
+		}
+	}
+	return sqlc.Score{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetScore(_ context.Context, id int64) (sqlc.Score, error) {
+	for _, sc := range f.scores {
+		if sc.ID == id {
+			return sc, nil
+		}
+	}
+	return sqlc.Score{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) GetScoreRank(_ context.Context, p sqlc.GetScoreRankParams) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rank := int32(1)
+	for _, sc := range f.scores {
+		if sc.MapMd5 == p.MapMd5 && sc.Mode == p.Mode && sc.Status == 2 && f.unrestricted(sc.UserID) && sc.Score > p.Score {
+			rank++
+		}
+	}
+	return rank, nil
+}
+
+func (f *fakeDB) DemoteBestScores(_ context.Context, p sqlc.DemoteBestScoresParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, sc := range f.scores {
+		if sc.UserID == p.UserID && sc.MapMd5 == p.MapMd5 && sc.Mode == p.Mode && sc.Status == 2 {
+			f.scores[i].Status = 1
+		}
+	}
+	return nil
+}
+
+func (f *fakeDB) CreateScore(_ context.Context, p sqlc.CreateScoreParams) (sqlc.Score, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sc := sqlc.Score{ID: int64(len(f.scores) + 1_000_000), MapMd5: p.MapMd5, UserID: p.UserID, Mode: p.Mode,
+		Score: p.Score, Pp: p.Pp, Accuracy: p.Accuracy, MaxCombo: p.MaxCombo, Mods: p.Mods, N300: p.N300,
+		N100: p.N100, N50: p.N50, Nmiss: p.Nmiss, Nkatu: p.Nkatu, Ngeki: p.Ngeki, Grade: p.Grade,
+		Perfect: p.Perfect, Passed: p.Passed, Status: p.Status, ClientFlags: p.ClientFlags, PlayedAt: time.Now()}
+	f.scores = append(f.scores, sc)
+	return sc, nil
+}
+
+func (f *fakeDB) ListUserBestScores(_ context.Context, p sqlc.ListUserBestScoresParams) ([]sqlc.Score, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []sqlc.Score
+	for _, sc := range f.scores {
+		if sc.UserID == p.UserID && sc.Mode == p.Mode && sc.Status == 2 {
+			out = append(out, sc)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeDB) GetUserStats(_ context.Context, p sqlc.GetUserStatsParams) (sqlc.UserStat, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st, ok := f.stats[[2]int32{p.UserID, int32(p.Mode)}]; ok {
+		return st, nil
+	}
+	return sqlc.UserStat{}, pgx.ErrNoRows
+}
+
+func (f *fakeDB) UpdateUserStats(_ context.Context, p sqlc.UpdateUserStatsParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stats[[2]int32{p.UserID, int32(p.Mode)}] = sqlc.UserStat{UserID: p.UserID, Mode: p.Mode,
+		TotalScore: p.TotalScore, RankedScore: p.RankedScore, Pp: p.Pp, Plays: p.Plays, Playtime: p.Playtime,
+		Accuracy: p.Accuracy, MaxCombo: p.MaxCombo, TotalHits: p.TotalHits, XhCount: p.XhCount,
+		XCount: p.XCount, ShCount: p.ShCount, SCount: p.SCount, ACount: p.ACount}
+	return nil
+}
+
+func (f *fakeDB) GetGlobalRank(_ context.Context, p sqlc.GetGlobalRankParams) (int32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.stats[[2]int32{p.UserID, int32(p.Mode)}]; st.Pp > 0 {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (f *fakeDB) IncrementReplayViews(context.Context, sqlc.IncrementReplayViewsParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replayViews++
+	return nil
+}
+
+const (
+	testPassword = "correct horse"
+	mapMD5       = "a5b99395a42bd55bc5eb1d2411cbdf8b"
+	mapFilename  = "xi - FREEDOM DiVE (Nakagawa-Kanon) [FOUR DIMENSIONS].osu"
+)
+
+var testPwMD5 = auth.MD5Hex(testPassword)
+
+type harness struct {
+	t   *testing.T
+	db  *fakeDB
+	cfg config.Config
+	e   *echo.Echo
+}
+
+func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(testPwMD5), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeDB()
+	now := time.Now()
+	for _, u := range []sqlc.User{
+		{ID: 1001, Name: "cookiezi", Country: "KR", Privileges: int32(auth.PrivUnrestricted)},
+		{ID: 2, Name: "peppy", Country: "AU", Privileges: int32(auth.PrivUnrestricted | auth.PrivSupporter)},
+		{ID: 3, Name: "Offline Guy", Country: "JP", Privileges: int32(auth.PrivUnrestricted)},
+		{ID: 4, Name: "restricted", Country: "JP"},
+	} {
+		u.SafeName = auth.SafeName(u.Name)
+		u.Email = u.SafeName + "@example.com"
+		u.PwBcrypt = string(hash)
+		f.users[u.ID] = u
+	}
+	f.sessions[1001] = sqlc.BanchoSession{UserID: 1001, LastSeenAt: now}
+	f.sessions[2] = sqlc.BanchoSession{UserID: 2, LastSeenAt: now}
+	f.sessions[3] = sqlc.BanchoSession{UserID: 3, LastSeenAt: now.Add(-time.Hour)}
+	f.friends[1001] = []int32{3, 2}
+	f.sets[39804] = sqlc.Beatmapset{ID: 39804, Artist: "xi", Title: "FREEDOM DiVE", Creator: "Nakagawa-Kanon",
+		Status: 2, LastUpdate: time.Date(2014, 5, 18, 15, 41, 48, 0, time.UTC)}
+	f.maps = []sqlc.Beatmap{
+		{ID: 129891, SetID: 39804, Md5: mapMD5, Filename: mapFilename, Version: "FOUR DIMENSIONS", Status: 2,
+			Plays: 10, Passes: 4, LastUpdate: time.Date(2014, 5, 18, 15, 41, 48, 0, time.UTC)},
+		{ID: 129892, SetID: 39804, Md5: strings.Repeat("b", 32), Filename: "pending.osu", Version: "Pending", Status: 0},
+	}
+
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	cfg.Domain = "example.com"
+	for _, m := range mutate {
+		m(&cfg)
+	}
+	e := echo.New()
+	Register(e, NewServer(f, cfg, nil, slog.New(slog.DiscardHandler)))
+	return &harness{t: t, db: f, cfg: cfg, e: e}
+}
+
+func (h *harness) do(req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.e.ServeHTTP(rec, req)
+	return rec
+}
+
+func (h *harness) get(target string) *httptest.ResponseRecorder {
+	return h.do(httptest.NewRequest(http.MethodGet, target, nil))
+}
+
+func authQuery(user string) string {
+	return fmt.Sprintf("u=%s&h=%s", url.QueryEscape(user), testPwMD5)
+}
+
+func expect(t *testing.T, rec *httptest.ResponseRecorder, code int, body string) {
+	t.Helper()
+	if rec.Code != code || rec.Body.String() != body {
+		t.Fatalf("got %d %q, want %d %q", rec.Code, rec.Body.String(), code, body)
+	}
+}
+
+type part struct {
+	name, filename string
+	data           []byte
+}
+
+func multipartRequest(t *testing.T, target string, parts []part) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for _, p := range parts {
+		hdr := textproto.MIMEHeader{}
+		if p.filename != "" {
+			hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, p.name, p.filename))
+			hdr.Set("Content-Type", "application/octet-stream")
+		} else {
+			hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q`, p.name))
+		}
+		pw, err := w.CreatePart(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pw.Write(p.data)
+	}
+	w.Close()
+	req := httptest.NewRequest(http.MethodPost, target, &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	return req
+}
+
+func pngBytes() []byte {
+	b := append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, []byte("chunks...")...)
+	return append(b, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82)
+}
+
+func TestGetScreenshot(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.cfg.DataDir, "screenshots")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "aB3_x-Yz.png"), pngBytes(), 0o644)
+	os.WriteFile(filepath.Join(h.cfg.DataDir, "secret.png"), []byte("secret"), 0o644)
+
+	rec := h.get("/ss/aB3_x-Yz.png")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), pngBytes()) || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("got %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	notFound := `{"status":"Screenshot not found."}`
+	for _, path := range []string{"/ss/missing1.png", "/ss/aB3_x-Yz.jpg", "/ss/aB3_x-Yz.gif", "/ss/..%2Fsecret.png"} {
+		rec := h.get(path)
+		if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != notFound {
+			t.Errorf("%s: got %d %q", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestUploadScreenshot(t *testing.T) {
+	h := newHarness(t)
+	upload := func(user string, img []byte) *httptest.ResponseRecorder {
+		return h.do(multipartRequest(t, "/web/osu-screenshot.php", []part{
+			{name: "u", data: []byte(user)}, {name: "p", data: []byte(testPwMD5)}, {name: "v", data: []byte("1")},
+			{name: "ss", filename: "ss.png", data: img},
+		}))
+	}
+
+	rec := upload("cookiezi", pngBytes())
+	if rec.Code != http.StatusOK || !regexp.MustCompile(`^[A-Za-z0-9_-]{8}\.png$`).MatchString(rec.Body.String()) {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	saved, err := os.ReadFile(filepath.Join(h.cfg.DataDir, "screenshots", rec.Body.String()))
+	if err != nil || !bytes.Equal(saved, pngBytes()) {
+		t.Fatalf("saved file: %v", err)
+	}
+	if got := h.get("/ss/" + rec.Body.String()); got.Code != http.StatusOK {
+		t.Fatalf("fetch uploaded screenshot: %d", got.Code)
+	}
+
+	jfif := append([]byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}, []byte("JFIF\x00rest")...)
+	if rec := upload("cookiezi", jfif); rec.Code != http.StatusOK || !strings.HasSuffix(rec.Body.String(), ".jpeg") {
+		t.Fatalf("jpeg: got %d %q", rec.Code, rec.Body.String())
+	}
+	exif := append([]byte{0xff, 0xd8, 0xff, 0xe1, 0x00, 0x10}, []byte("Exif\x00rest")...)
+	expect(t, upload("cookiezi", exif), http.StatusBadRequest, "Invalid file type")
+	expect(t, upload("cookiezi", make([]byte, maxScreenshotSize+1)), http.StatusBadRequest, "Screenshot file too large.")
+	expect(t, upload("Offline Guy", pngBytes()), http.StatusUnauthorized, "")
+}
+
+func registerRequest(form url.Values) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Forwarded-For", "203.0.113.10")
+	req.Header.Set("X-Real-IP", "203.0.113.10")
+	return req
+}
+
+func TestRegisterAccount(t *testing.T) {
+	h := newHarness(t)
+	form := url.Values{
+		"user[username]":   {"new player"},
+		"user[user_email]": {"new@example.com"},
+		"user[password]":   {"Tr0ub4dor&3"},
+		"check":            {"1"},
+	}
+	expect(t, h.do(registerRequest(form)), http.StatusOK, "ok")
+	if _, err := h.db.GetUserBySafeName(context.Background(), "new_player"); err == nil {
+		t.Fatal("check=1 created the account")
+	}
+
+	form.Set("check", "0")
+	expect(t, h.do(registerRequest(form)), http.StatusOK, "ok")
+	u, err := h.db.GetUserBySafeName(context.Background(), "new_player")
+	if err != nil {
+		t.Fatal("check=0 did not create the account")
+	}
+	if !auth.VerifyPasswordMD5(auth.MD5Hex("Tr0ub4dor&3"), u.PwBcrypt) || u.Name != "new player" {
+		t.Fatalf("stored user %+v", u)
+	}
+	if !slices.Equal(h.db.statsModes, allModes) || len(allModes) != 12 {
+		t.Fatalf("stats modes %v", h.db.statsModes)
+	}
+
+	rec := h.do(registerRequest(url.Values{
+		"user[username]":   {"cookiezi"},
+		"user[user_email]": {"new@example.com"},
+		"user[password]":   {"aaaa"},
+		"check":            {"1"},
+	}))
+	var body map[string]map[string]map[string][]string
+	if rec.Code != http.StatusBadRequest || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	user := body["form_error"]["user"]
+	if !slices.Equal(user["username"], []string{auth.MsgUsernameBanned}) ||
+		!slices.Equal(user["user_email"], []string{auth.MsgEmailTaken}) ||
+		!slices.Equal(user["password"], []string{auth.MsgPasswordLength + "\n" + auth.MsgPasswordUnique}) {
+		t.Fatalf("form errors %v", user)
+	}
+
+	h = newHarness(t, func(c *config.Config) { c.DisallowIngameRegistration = true })
+	rec = h.do(registerRequest(form))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), msgRegistrationDisabled) {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGetFriendsAndAuth(t *testing.T) {
+	h := newHarness(t)
+	expect(t, h.get("/web/osu-getfriends.php?"+authQuery("cookiezi")), http.StatusOK, "3\n2")
+	expect(t, h.get("/web/osu-getfriends.php?"+authQuery("peppy")), http.StatusOK, "")
+	// The client URL-encodes names on top of the query encoding.
+	expect(t, h.get("/web/osu-getfriends.php?u=Offline%2520Guy&h="+testPwMD5), http.StatusUnauthorized, "")
+	expect(t, h.get("/web/osu-getfriends.php?u=nobody&h="+testPwMD5), http.StatusUnauthorized, "")
+	expect(t, h.get("/web/osu-getfriends.php?u=cookiezi&h="+auth.MD5Hex("wrong")), http.StatusUnauthorized, "")
+	expect(t, h.get("/web/osu-getfriends.php?u=restricted&h="+testPwMD5), http.StatusUnauthorized, "")
+}
+
+func TestFavouritesAndMarkAsRead(t *testing.T) {
+	h := newHarness(t)
+	expect(t, h.get("/web/osu-addfavourite.php?a=39804&"+authQuery("cookiezi")), http.StatusOK, "Added favourite!")
+	expect(t, h.get("/web/osu-addfavourite.php?a=39804&"+authQuery("cookiezi")), http.StatusOK, "You've already favourited this beatmap!")
+	expect(t, h.get("/web/osu-getfavourites.php?"+authQuery("cookiezi")), http.StatusOK, "39804")
+
+	expect(t, h.get("/web/osu-markasread.php?channel=peppy&"+authQuery("cookiezi")), http.StatusOK, "")
+	expect(t, h.get("/web/osu-markasread.php?channel=ghost&"+authQuery("cookiezi")), http.StatusOK, "")
+	if want := []sqlc.MarkDirectMessagesReadParams{{ToID: 1001, FromID: 2}}; !slices.Equal(h.db.dmReads, want) {
+		t.Fatalf("dm reads %v", h.db.dmReads)
+	}
+}
+
+func TestComments(t *testing.T) {
+	h := newHarness(t)
+	post := func(form url.Values) *httptest.ResponseRecorder {
+		form.Set("u", "peppy")
+		form.Set("p", testPwMD5)
+		form.Set("b", "129891")
+		form.Set("s", "39804")
+		form.Set("r", "55")
+		form.Set("m", "0")
+		req := httptest.NewRequest(http.MethodPost, "/web/osu-comment.php", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return h.do(req)
+	}
+	expect(t, post(url.Values{"a": {"post"}, "target": {"map"}, "starttime": {"12345"}, "comment": {"nice jump"}, "f": {"FF0000"}}), http.StatusOK, "")
+	expect(t, post(url.Values{"a": {"post"}, "target": {"replay"}, "starttime": {"30210"}, "comment": {"wow"}}), http.StatusOK, "")
+	expect(t, post(url.Values{"a": {"get"}}), http.StatusOK, "12345.0\tmap\tsupporter|FF0000\tnice jump\n30210.0\treplay\tsupporter\twow")
+}
+
+func TestRedirectsAndDownloads(t *testing.T) {
+	h := newHarness(t)
+	for path, want := range map[string]string{
+		"/d/39804n":                     "https://catboy.best/d/39804?n=0",
+		"/d/39804":                      "https://catboy.best/d/39804?n=1",
+		"/beatmapsets/39804":            "https://osu.ppy.sh/beatmapsets/39804",
+		"/beatmapsets/39804/discussion": "https://osu.ppy.sh/beatmapsets/39804/discussion",
+		"/web/maps/xi%20-%20a.osu":      "https://osu.ppy.sh/web/maps/xi%20-%20a.osu",
+	} {
+		rec := h.get(path)
+		if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != want {
+			t.Errorf("%s: got %d %q", path, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	rec := h.do(httptest.NewRequest(http.MethodPost, "/difficulty-rating", nil))
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "https://osu.ppy.sh/difficulty-rating" {
+		t.Errorf("difficulty-rating: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	req := httptest.NewRequest(http.MethodGet, "/web/maps/a.osu", nil)
+	req.Host = "osu.ppy.sh"
+	expect(t, h.do(req), http.StatusOK, "bancho.py only supports the -devserver connection method")
+
+	h = newHarness(t, func(c *config.Config) { c.RedirectOsuURLs = false })
+	if rec := h.get("/beatmaps/129891"); rec.Code != http.StatusNotFound {
+		t.Errorf("redirects disabled: got %d", rec.Code)
+	}
+}
+
+func TestSeasonalAndMisc(t *testing.T) {
+	h := newHarness(t)
+	if rec := h.get("/web/osu-getseasonal.php"); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("seasonal: %d %q", rec.Code, rec.Body.String())
+	}
+	h = newHarness(t, func(c *config.Config) { c.SeasonalBGs = []string{"https://a/b.png"} })
+	if rec := h.get("/web/osu-getseasonal.php"); strings.TrimSpace(rec.Body.String()) != `["https://a/b.png"]` {
+		t.Fatalf("seasonal: %q", rec.Body.String())
+	}
+	expect(t, h.get("/web/check-updates.php?action=check&stream=stable40"), http.StatusOK, "")
+	expect(t, h.get("/web/bancho_connect.php?v=b20210520"), http.StatusOK, "")
+}
+
+func TestLastfm(t *testing.T) {
+	h := newHarness(t)
+	q := "/web/lastfm.php?action=np&us=cookiezi&ha=" + testPwMD5 + "&b="
+	expect(t, h.get(q+"129891"), http.StatusOK, "-3")
+	expect(t, h.get(q+"a16384"), http.StatusOK, "")
+	expect(t, h.get(q+fmt.Sprint("a", lastfmHQFile)), http.StatusOK, "-3")
+	if auth.Privileges(h.db.users[1001].Privileges).Has(auth.PrivUnrestricted) {
+		t.Fatal("HQ_FILE did not restrict the player")
+	}
+	if _, online := h.db.sessions[1001]; online {
+		t.Fatal("HQ_FILE did not log the player out")
+	}
+}
+
+func TestRateBeatmap(t *testing.T) {
+	h := newHarness(t)
+	base := "/web/osu-rate.php?u=cookiezi&p=" + testPwMD5 + "&c="
+	expect(t, h.get(base+mapMD5), http.StatusOK, "ok")
+	expect(t, h.get(base+strings.Repeat("b", 32)), http.StatusOK, "not ranked")
+	expect(t, h.get(base+strings.Repeat("c", 32)), http.StatusOK, "no exist")
+	expect(t, h.get(base+mapMD5+"&v=9"), http.StatusOK, "alreadyvoted\n9.0")
+	expect(t, h.get(base+mapMD5), http.StatusOK, "alreadyvoted\n9.0")
+	expect(t, h.get("/web/osu-rate.php?u=cookiezi&p="+auth.MD5Hex("x")+"&c="+mapMD5), http.StatusUnauthorized, "auth fail")
+}
+
+func TestGetBeatmapInfo(t *testing.T) {
+	h := newHarness(t)
+	h.db.scores = append(h.db.scores, sqlc.Score{ID: 1, MapMd5: mapMD5, UserID: 1001, Mode: 0, Status: 2, Grade: "SH"})
+	body := fmt.Sprintf(`{"Filenames":["unknown.osu",%q,"pending.osu"],"Ids":[]}`, mapFilename)
+	req := httptest.NewRequest(http.MethodPost, "/web/osu-getbeatmapinfo.php?"+authQuery("cookiezi"), strings.NewReader(body))
+	expect(t, h.do(req), http.StatusOK,
+		"1|129891|39804|"+mapMD5+"|1|SH|N|N|N\n2|129892|39804|"+strings.Repeat("b", 32)+"|0|N|N|N|N")
+
+	req = httptest.NewRequest(http.MethodPost, "/web/osu-getbeatmapinfo.php?"+authQuery("cookiezi"), strings.NewReader(`{"Filenames":[]}`))
+	expect(t, h.do(req), http.StatusBadRequest, "")
+}
+
+func scoresURL(md5, filename string, extra string) string {
+	q := url.Values{
+		"us": {"cookiezi"}, "ha": {testPwMD5}, "s": {"0"}, "vv": {"4"}, "v": {"1"}, "c": {md5},
+		"f": {filename}, "m": {"0"}, "i": {"39804"}, "mods": {"0"}, "h": {""}, "a": {"0"},
+	}
+	return "/web/osu-osz2-getscores.php?" + q.Encode() + extra
+}
+
+func TestGetScores(t *testing.T) {
+	h := newHarness(t)
+	played := time.Unix(1717171717, 0)
+	h.db.scores = []sqlc.Score{
+		{ID: 1048576, MapMd5: mapMD5, UserID: 1001, Score: 52310021, MaxCombo: 2385, N100: 12, N300: 2001,
+			Nkatu: 8, Ngeki: 301, Perfect: true, Mods: 72, Status: 2, PlayedAt: played},
+		{ID: 1000001, MapMd5: mapMD5, UserID: 2, Score: 61203112, MaxCombo: 2385, N100: 3, N300: 2012,
+			Nkatu: 2, Ngeki: 310, Perfect: true, Mods: 72, Status: 2, PlayedAt: time.Unix(1700000000, 0)},
+		{ID: 7, MapMd5: mapMD5, UserID: 4, Score: 99999999, Status: 2, PlayedAt: played}, // restricted
+	}
+	h.db.ratings[mapMD5] = map[int32]int16{1: 8, 2: 9}
+
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK,
+		"2|false|129891|39804|2|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n8.5\n"+
+			"1048576|cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|2|1717171717|1\n"+
+			"1000001|peppy|61203112|2385|0|3|2012|0|2|310|1|72|2|1|1700000000|1\n"+
+			"1048576|cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|2|1717171717|1")
+
+	// Relax moves the request to mode 4, which has no scores.
+	expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "mods=0", "mods=128", 1)), http.StatusOK,
+		"2|false|129891|39804|0|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n8.5\n\n")
+	// The friends leaderboard keeps the viewer and their friends only.
+	h.db.friends[1001] = nil
+	expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "v=1", "v=3", 1)), http.StatusOK,
+		"2|false|129891|39804|1|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n8.5\n"+
+			"1048576|cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|2|1717171717|1\n"+
+			"1048576|cookiezi|52310021|2385|0|12|2001|0|8|301|1|72|1001|1|1717171717|1")
+
+	expect(t, h.get(scoresURL(strings.Repeat("c", 32), "unknown.osu", "")), http.StatusOK, "-1|false")
+	expect(t, h.get(scoresURL(strings.Repeat("c", 32), mapFilename, "")), http.StatusOK, "1|false")
+	expect(t, h.get(scoresURL(strings.Repeat("b", 32), "pending.osu", "")), http.StatusOK, "0|false")
+
+	h.db.scores = nil
+	h.db.ratings = map[string]map[int32]int16{}
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK,
+		"2|false|129891|39804|0|0|\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n0.0\n\n")
+	expect(t, h.get("/web/osu-osz2-getscores.php?us=cookiezi&ha="+auth.MD5Hex("x")+"&s=0&vv=4&v=1&c="+mapMD5+"&f=a&m=0&i=1&mods=0&h=&a=0"),
+		http.StatusUnauthorized, "")
+}
+
+func TestLeaderboardMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode     int
+		mods     int32
+		wantMode int16
+		wantMods int32
+	}{
+		{0, modRelax, 4, modRelax},
+		{3, modRelax, 3, 0},
+		{0, modAutopilot, 8, modAutopilot},
+		{1, modAutopilot, 1, 0},
+		{0, modRelax | modAutopilot, 4, modRelax | modAutopilot},
+	} {
+		if m, mods := leaderboardMode(tc.mode, tc.mods); m != tc.wantMode || mods != tc.wantMods {
+			t.Errorf("leaderboardMode(%d, %d) = %d, %d", tc.mode, tc.mods, m, mods)
+		}
+	}
+}
+
+type scoreSubmission struct {
+	md5, user, grade, passed string
+	mods                     int
+	replay                   []byte
+	password                 string
+}
+
+func submitRequest(t *testing.T, s scoreSubmission) *http.Request {
+	t.Helper()
+	osuver := "20210520"
+	key := []byte("osu!-scoreburgr---------" + osuver)
+	iv := make([]byte, 32)
+	rand.Read(iv)
+	data := fmt.Sprintf("%s:%s :checksum:2001:12:0:301:8:0:52310021:2385:True:%s:%d:%s:0:240101120000:%s  ",
+		s.md5, s.user, s.grade, s.mods, s.passed, osuver)
+	enc := func(b []byte) []byte {
+		ct, err := rijndael.EncryptCBC(key, iv, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(base64.StdEncoding.EncodeToString(ct))
+	}
+	pw := s.password
+	if pw == "" {
+		pw = testPwMD5
+	}
+	req := multipartRequest(t, "/web/osu-submit-modular-selector.php", []part{
+		{name: "x", data: []byte("0")},
+		{name: "ft", data: []byte("0")},
+		{name: "fs", data: []byte("AAAA")},
+		{name: "bmk", data: []byte(s.md5)},
+		{name: "iv", data: []byte(base64.StdEncoding.EncodeToString(iv))},
+		{name: "c1", data: []byte("a|b")},
+		{name: "st", data: []byte("254000")},
+		{name: "pass", data: []byte(pw)},
+		{name: "osuver", data: []byte(osuver)},
+		{name: "s", data: enc([]byte("clienthash"))},
+		{name: "score", data: enc([]byte(data))},
+		{name: "score", filename: "replay", data: s.replay},
+	})
+	req.Header.Set("token", "anything")
+	return req
+}
+
+func TestSubmitScore(t *testing.T) {
+	h := newHarness(t)
+	replay := bytes.Repeat([]byte{0x5d}, 64)
+
+	rec := h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "sh", mods: 72, passed: "True", replay: replay}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d %q", rec.Code, rec.Body.String())
+	}
+	sc := h.db.scores[0]
+	if sc.Status != 2 || sc.Grade != "SH" || sc.Mode != 0 || sc.Score != 52310021 || sc.UserID != 1001 || sc.ClientFlags != 2 {
+		t.Fatalf("stored score %+v", sc)
+	}
+	wantAcc := 100 * (300*2001.0 + 100*12) / (300 * 2013.0)
+	if sc.Accuracy != wantAcc {
+		t.Fatalf("accuracy %v, want %v", sc.Accuracy, wantAcc)
+	}
+	want := fmt.Sprintf("beatmapId:129891|beatmapSetId:39804|beatmapPlaycount:11|beatmapPasscount:5|approvedDate:2014-05-18 15:41:48|\n|"+
+		"chartId:beatmap|chartUrl:https://osu.example.com/s/39804|chartName:Beatmap Ranking|"+
+		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
+		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|onlineScoreId:%d|\n|"+
+		"chartId:overall|chartUrl:https://example.com/u/1001|chartName:Overall Ranking|"+
+		"rankBefore:|rankAfter:|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
+		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|achievements-new:", sc.ID)
+	if rec.Body.String() != want {
+		t.Fatalf("chart\n got %q\nwant %q", rec.Body.String(), want)
+	}
+	saved, err := os.ReadFile(filepath.Join(h.cfg.DataDir, "replays", fmt.Sprintf("%d.osr", sc.ID)))
+	if err != nil || !bytes.Equal(saved, replay) {
+		t.Fatalf("replay not saved: %v", err)
+	}
+	st := h.db.stats[[2]int32{1001, 0}]
+	if st.Plays != 1 || st.Playtime != 254 || st.RankedScore != 52310021 || st.ShCount != 1 || st.TotalHits != 2013 {
+		t.Fatalf("stats %+v", st)
+	}
+
+	// Replay viewing: peppy watches cookiezi's replay.
+	rp := h.get(fmt.Sprintf("/web/osu-getreplay.php?m=0&c=%d&%s", sc.ID, authQuery("peppy")))
+	if rp.Code != http.StatusOK || !bytes.Equal(rp.Body.Bytes(), replay) || h.db.replayViews != 1 {
+		t.Fatalf("getreplay: %d views=%d", rp.Code, h.db.replayViews)
+	}
+	if rp := h.get("/web/osu-getreplay.php?m=0&c=424242&" + authQuery("peppy")); rp.Code != http.StatusNotFound {
+		t.Fatalf("missing replay: %d", rp.Code)
+	}
+
+	// A worse pass is stored as submitted, keeping the first as best.
+	rec = h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "A", passed: "True", replay: replay}))
+	if rec.Code != http.StatusOK || h.db.scores[1].Status != 1 || h.db.scores[0].Status != 2 {
+		t.Fatalf("second pass: %d statuses %d %d", rec.Code, h.db.scores[0].Status, h.db.scores[1].Status)
+	}
+
+	expect(t, h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "F", passed: "False", replay: replay})),
+		http.StatusOK, "error: no")
+	if h.db.scores[2].Status != 0 {
+		t.Fatalf("failed play status %d", h.db.scores[2].Status)
+	}
+	if h.db.maps[0].Plays != 13 || h.db.maps[0].Passes != 6 {
+		t.Fatalf("beatmap plays %d passes %d", h.db.maps[0].Plays, h.db.maps[0].Passes)
+	}
+
+	expect(t, h.do(submitRequest(t, scoreSubmission{md5: strings.Repeat("c", 32), user: "nobody", grade: "S", passed: "True", replay: replay})),
+		http.StatusOK, "error: beatmap")
+	expect(t, h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "S", passed: "True", replay: replay, password: auth.MD5Hex("x")})),
+		http.StatusOK, "")
+
+	// Relax + autopilot: autopilot wins for submission.
+	h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "peppy", grade: "S", mods: int(modRelax | modAutopilot), passed: "True", replay: replay}))
+	if last := h.db.scores[len(h.db.scores)-1]; last.Mode != 8 {
+		t.Fatalf("RX+AP mode %d", last.Mode)
+	}
+
+	// A short replay on a pass restricts the player and is not saved.
+	h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "peppy", grade: "S", passed: "True", replay: []byte("tiny")}))
+	if auth.Privileges(h.db.users[2].Privileges).Has(auth.PrivUnrestricted) {
+		t.Fatal("short replay did not restrict the player")
+	}
+}
+
+func TestSubmitScoreMalformed(t *testing.T) {
+	h := newHarness(t)
+	req := multipartRequest(t, "/web/osu-submit-modular-selector.php", []part{{name: "score", data: []byte("x")}})
+	req.Header.Set("token", "x")
+	expect(t, h.do(req), http.StatusOK, "")
+}
+
+func TestDirectSearch(t *testing.T) {
+	var gotQuery url.Values
+	fail := false
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte(`[
+		  {"SetID":39804,"Artist":"x|i","Title":"FREEDOM DiVE","Creator":"Nakagawa-Kanon","RankedStatus":1,
+		   "LastUpdate":"2014-05-18T15:41:48","HasVideo":false,"ChildrenBeatmaps":[
+		     {"DifficultyRating":7.04,"DiffName":"FOUR DIMENSIONS","CS":4,"OD":8,"AR":9,"HP":6,"Mode":0},
+		     {"DifficultyRating":4.2,"DiffName":"Normal","CS":4,"OD":5,"AR":6,"HP":5,"Mode":0}]},
+		  {"SetID":1,"Artist":"a","Title":"b","Creator":"c","RankedStatus":1,"LastUpdate":"","HasVideo":true,"ChildrenBeatmaps":null}
+		]`))
+	}))
+	defer mirror.Close()
+	h := newHarness(t, func(c *config.Config) { c.MirrorSearchURL = mirror.URL + "/api/search" })
+
+	expect(t, h.get("/web/osu-search.php?r=0&q=FREEDOM+DiVE&m=-1&p=2&"+authQuery("cookiezi")), http.StatusOK,
+		"2\n39804.osz|xIi|FREEDOM DiVE|Nakagawa-Kanon|1|10.0|2014-05-18T15:41:48|39804|0|0|0|0|0|"+
+			"[4.20⭐] Normal {cs: 4 / od: 5 / ar: 6 / hp: 5}@0,[7.04⭐] FOUR DIMENSIONS {cs: 4 / od: 8 / ar: 9 / hp: 6}@0")
+	if gotQuery.Get("query") != "FREEDOM DiVE" || gotQuery.Get("offset") != "200" || gotQuery.Get("amount") != "100" ||
+		gotQuery.Get("status") != "1" || gotQuery.Has("mode") {
+		t.Fatalf("mirror query %v", gotQuery)
+	}
+
+	h.get("/web/osu-search.php?r=4&q=Newest&m=3&p=0&" + authQuery("cookiezi"))
+	if gotQuery.Has("query") || gotQuery.Has("status") || gotQuery.Get("mode") != "3" {
+		t.Fatalf("mirror query %v", gotQuery)
+	}
+
+	fail = true
+	expect(t, h.get("/web/osu-search.php?r=4&q=x&m=-1&p=0&"+authQuery("cookiezi")), http.StatusOK,
+		"-1\nFailed to retrieve data from the beatmap mirror.")
+	expect(t, h.get("/web/osu-search.php?r=4&q=x&m=-1&p=0&u=cookiezi&h="+auth.MD5Hex("x")), http.StatusUnauthorized, "")
+}
+
+func TestDirectSearchSet(t *testing.T) {
+	h := newHarness(t)
+	want := "39804.osz|xi|FREEDOM DiVE|Nakagawa-Kanon|2|10.0|2014-05-18 15:41:48|39804|0|0|0|0|0"
+	expect(t, h.get("/web/osu-search-set.php?s=39804&"+authQuery("cookiezi")), http.StatusOK, want)
+	expect(t, h.get("/web/osu-search-set.php?b=129891&"+authQuery("cookiezi")), http.StatusOK, want)
+	expect(t, h.get("/web/osu-search-set.php?c="+mapMD5+"&"+authQuery("cookiezi")), http.StatusOK, want)
+	expect(t, h.get("/web/osu-search-set.php?b=1&"+authQuery("cookiezi")), http.StatusOK, "")
+	expect(t, h.get("/web/osu-search-set.php?"+authQuery("cookiezi")), http.StatusOK, "")
+}
