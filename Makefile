@@ -1,7 +1,8 @@
 COMPOSE := docker compose -f compose.yaml -f compose.local.yaml
 OSU_APP ?= $(HOME)/Applications/Sikarugir/osu-stable.app
 OSU_PLIST := $(OSU_APP)/Contents/Info.plist
-DEV_DOMAIN ?= bonsai.orb.local
+OSU_DIR := $(OSU_APP)/Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/osu!
+DEV_DOMAIN ?= bonsai-dev.orb.local
 
 .PHONY: help up down logs ps dev official client-local client-official client-status generate test
 
@@ -28,6 +29,7 @@ client-local: ## Set osu-stable.app Program Flags to -devserver $(DEV_DOMAIN)
 	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
 	/usr/libexec/PlistBuddy -c "Set ':Program Flags' '-devserver $(DEV_DOMAIN)'" "$(OSU_PLIST)"
 	plutil -lint "$(OSU_PLIST)" >/dev/null
+	rm -f "$(OSU_DIR)/.require_update"
 	@$(MAKE) --no-print-directory client-status
 
 client-official: ## Clear osu-stable.app Program Flags to connect to official Bancho
