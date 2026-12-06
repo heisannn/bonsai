@@ -966,10 +966,10 @@ func TestSubmitScore(t *testing.T) {
 	if sc.Accuracy != wantAcc {
 		t.Fatalf("accuracy %v, want %v", sc.Accuracy, wantAcc)
 	}
-	want := fmt.Sprintf("beatmapId:129891|beatmapSetId:39804|beatmapPlaycount:11|beatmapPasscount:5|approvedDate:2014-05-18 15:41:48|\n|"+
+	want := fmt.Sprintf("beatmapId:129891|beatmapSetId:39804|beatmapPlaycount:11|beatmapPasscount:5|approvedDate:2014-05-18 15:41:48\n"+
 		"chartId:beatmap|chartUrl:https://osu.example.com/s/39804|chartName:Beatmap Ranking|"+
 		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
-		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|onlineScoreId:%d|\n|"+
+		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|onlineScoreId:%d\n"+
 		"chartId:overall|chartUrl:https://example.com/u/1001|chartName:Overall Ranking|"+
 		"rankBefore:|rankAfter:|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
 		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|achievements-new:", sc.ID)

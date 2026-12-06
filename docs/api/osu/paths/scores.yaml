@@ -93,12 +93,12 @@ submitScore:
 
       ## 成功時のチャート形式
 
-      要素を `|` でつなぎます。要素の中に `\n` だけのものが 2 つあるため、実際の出力には `|\n|` が含まれます。
+      3 行を `\n` で区切り、各行の要素を `|` でつなぎます。
 
       ```
-      beatmapId:{id}|beatmapSetId:{set_id}|beatmapPlaycount:{plays}|beatmapPasscount:{passes}|approvedDate:{last_update}|
-      |chartId:beatmap|chartUrl:{譜面セットの URL}|chartName:Beatmap Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|onlineScoreId:{score_id}|
-      |chartId:overall|chartUrl:https://{domain}/u/{user_id}|chartName:Overall Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|achievements-new:{file}+{name}+{desc}/{file}+{name}+{desc}
+      beatmapId:{id}|beatmapSetId:{set_id}|beatmapPlaycount:{plays}|beatmapPasscount:{passes}|approvedDate:{last_update}
+      chartId:beatmap|chartUrl:{譜面セットの URL}|chartName:Beatmap Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|onlineScoreId:{score_id}
+      chartId:overall|chartUrl:https://{domain}/u/{user_id}|chartName:Overall Ranking|rankBefore:..|rankAfter:..|rankedScoreBefore:..|rankedScoreAfter:..|totalScoreBefore:..|totalScoreAfter:..|maxComboBefore:..|maxComboAfter:..|accuracyBefore:..|accuracyAfter:..|ppBefore:..|ppAfter:..|achievements-new:{file}+{name}+{desc}/{file}+{name}+{desc}
       ```
 
       - 値が `0` や null のときは **空文字** になります（`rankBefore:` のように）。
@@ -106,7 +106,7 @@ submitScore:
       - 譜面チャートの Before 側は自己ベストの値です。自己ベストが無ければ空です。
       - 譜面チャートの `totalScore` は `rankedScore` と同じ値です。
       - 譜面チャートの `chartUrl` は `https://osu.{DOMAIN}/s/{set_id}`（譜面セットの URL）です。
-      - 譜面チャートの `pp` は **丸めない float** のまま出力します（例: `601.2345678`）。全体チャートの `pp` は整数です。
+      - `pp` は譜面チャート・全体チャートともに四捨五入した整数で出力します。
     parameters:
       - name: token
         in: header

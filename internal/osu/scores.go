@@ -370,36 +370,40 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	var before chartValues
 	if hasPrev {
 		before = chartValues{rank: int64(prevRank), rankedScore: prev.Score, totalScore: prev.Score,
-			maxCombo: prev.MaxCombo, acc: prev.Accuracy, pp: pyFloatOrEmpty(prev.Pp)}
+			maxCombo: prev.MaxCombo, acc: prev.Accuracy, pp: int64(math.Round(prev.Pp))}
 	}
 	after := chartValues{rank: int64(newRank), rankedScore: sc.Score, totalScore: sc.Score,
-		maxCombo: sc.MaxCombo, acc: sc.Accuracy, pp: pyFloatOrEmpty(sc.Pp)}
+		maxCombo: sc.MaxCombo, acc: sc.Accuracy, pp: int64(math.Round(sc.Pp))}
 
-	parts := []string{
+	info := []string{
 		fmt.Sprintf("beatmapId:%d", bm.ID),
 		fmt.Sprintf("beatmapSetId:%d", bm.SetID),
 		fmt.Sprintf("beatmapPlaycount:%d", bm.Plays),
 		fmt.Sprintf("beatmapPasscount:%d", bm.Passes),
 		"approvedDate:" + bm.LastUpdate.UTC().Format(timeFormat),
-		"\n",
+	}
+	beatmapChart := append([]string{
 		"chartId:beatmap",
 		fmt.Sprintf("chartUrl:https://osu.%s/s/%d", s.cfg.Domain, bm.SetID),
 		"chartName:Beatmap Ranking",
-	}
-	parts = append(parts, chartEntries(before, after)...)
-	parts = append(parts,
-		fmt.Sprintf("onlineScoreId:%d", sc.ID),
-		"\n",
+	}, chartEntries(before, after)...)
+	beatmapChart = append(beatmapChart, fmt.Sprintf("onlineScoreId:%d", sc.ID))
+
+	overallChart := append([]string{
 		"chartId:overall",
 		fmt.Sprintf("chartUrl:https://%s/u/%d", s.cfg.Domain, user.ID),
 		"chartName:Overall Ranking",
-	)
-	parts = append(parts, chartEntries(
+	}, chartEntries(
 		statsChartValues(statsBefore, globalRankBefore),
 		statsChartValues(statsAfter, globalRankAfter),
 	)...)
-	parts = append(parts, "achievements-new:")
-	return text(c, strings.Join(parts, "|"))
+	overallChart = append(overallChart, "achievements-new:")
+
+	return text(c, strings.Join([]string{
+		strings.Join(info, "|"),
+		strings.Join(beatmapChart, "|"),
+		strings.Join(overallChart, "|"),
+	}, "\n"))
 }
 
 // unrankedMods award no pp. Relax and autopilot stay ranked: they have their
@@ -661,26 +665,14 @@ func weightedAccPP(best []sqlc.Score) (float64, int32) {
 }
 
 type chartValues struct {
-	rank, rankedScore, totalScore int64
-	maxCombo                      int32
-	acc                           float64
-	pp                            string
+	rank, rankedScore, totalScore, pp int64
+	maxCombo                          int32
+	acc                               float64
 }
 
 func statsChartValues(st sqlc.UserStat, rank int32) chartValues {
-	pp := ""
-	if st.Pp != 0 {
-		pp = strconv.Itoa(int(st.Pp))
-	}
 	return chartValues{rank: int64(rank), rankedScore: st.RankedScore, totalScore: st.TotalScore,
-		maxCombo: st.MaxCombo, acc: st.Accuracy, pp: pp}
-}
-
-func pyFloatOrEmpty(f float64) string {
-	if f == 0 {
-		return ""
-	}
-	return pyFloat(f)
+		maxCombo: st.MaxCombo, acc: st.Accuracy, pp: int64(st.Pp)}
 }
 
 // chartEntries renders Before/After pairs; zero values render empty.
@@ -703,6 +695,6 @@ func chartEntries(before, after chartValues) []string {
 		"totalScoreBefore:" + num(before.totalScore), "totalScoreAfter:" + num(after.totalScore),
 		"maxComboBefore:" + num(int64(before.maxCombo)), "maxComboAfter:" + num(int64(after.maxCombo)),
 		"accuracyBefore:" + acc(before.acc), "accuracyAfter:" + acc(after.acc),
-		"ppBefore:" + before.pp, "ppAfter:" + after.pp,
+		"ppBefore:" + num(before.pp), "ppAfter:" + num(after.pp),
 	}
 }

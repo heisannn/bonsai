@@ -192,8 +192,9 @@ func TestSubmitScorePP(t *testing.T) {
 			if sc.Pp != want.Total || sc.Pp == 0 || int(sc.Mode) != g.Mode {
 				t.Fatalf("stored pp %v mode %d, want %v mode %d", sc.Pp, sc.Mode, want.Total, g.Mode)
 			}
-			if got := responseField(t, rec.Body.String(), "beatmap", "ppAfter"); got != pyFloat(want.Total) {
-				t.Errorf("beatmap ppAfter %q, want %q", got, pyFloat(want.Total))
+			wantBeatmapPP := strconv.FormatInt(int64(math.Round(want.Total)), 10)
+			if got := responseField(t, rec.Body.String(), "beatmap", "ppAfter"); got != wantBeatmapPP {
+				t.Errorf("beatmap ppAfter %q, want %q", got, wantBeatmapPP)
 			}
 			_, wantStatsPP := weightedAccPP([]sqlc.Score{sc})
 			st := h.db.stats[[2]int32{1001, int32(g.Mode)}]
