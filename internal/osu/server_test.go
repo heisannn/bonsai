@@ -971,8 +971,8 @@ func TestSubmitScore(t *testing.T) {
 		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
 		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|onlineScoreId:%d\n"+
 		"chartId:overall|chartUrl:https://example.com/u/1001|chartName:Overall Ranking|"+
-		"rankBefore:|rankAfter:|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
-		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|achievements-new:", sc.ID)
+		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
+		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:2|achievements-new:", sc.ID)
 	if rec.Body.String() != want {
 		t.Fatalf("chart\n got %q\nwant %q", rec.Body.String(), want)
 	}

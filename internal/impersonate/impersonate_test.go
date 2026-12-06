@@ -354,9 +354,29 @@ func TestSyncModeSkipsNonVanillaModes(t *testing.T) {
 	}
 }
 
+func TestBonusPP(t *testing.T) {
+	if got := impersonate.BonusPP(0); got != 0 {
+		t.Fatalf("BonusPP(0) = %v, want 0", got)
+	}
+	if got := impersonate.BonusPP(-5); got != 0 {
+		t.Fatalf("BonusPP(-5) = %v, want 0", got)
+	}
+	want50 := 416.6667 * (1 - math.Pow(0.995, 50))
+	if got := impersonate.BonusPP(50); math.Abs(got-want50) > 1e-9 {
+		t.Fatalf("BonusPP(50) = %v, want %v", got, want50)
+	}
+	wantCap := 416.6667 * (1 - math.Pow(0.995, 1000))
+	if got := impersonate.BonusPP(1000); math.Abs(got-wantCap) > 1e-9 {
+		t.Fatalf("BonusPP(1000) = %v, want %v", got, wantCap)
+	}
+	if got := impersonate.BonusPP(5000); math.Abs(got-wantCap) > 1e-9 {
+		t.Fatalf("BonusPP(5000) = %v, want cap %v", got, wantCap)
+	}
+}
+
 func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 	// Inactive Bancho player: statistics.pp and global_rank are 0, but best
-	// scores (500, 400, 300 → 1150.75pp) still exist.
+	// scores (500, 400, 300 → 1150.75pp) and 50 grade-A scores still exist.
 	inactive := heartz()
 	st := inactive.Stats["osu"]
 	st.PP = 0
@@ -366,15 +386,21 @@ func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 	fake := officialosutest.New(t, inactive)
 	db := newFakeDB()
 
+	wantBonus := impersonate.BonusPP(50)
+	wantPP := int32(math.Round(1150.75 + wantBonus))
+
 	got := sync0(t, db, fake.Client())
-	if got.Pp != 1151 {
-		t.Fatalf("Pp = %d, want 1151", got.Pp)
+	if got.Pp != wantPP {
+		t.Fatalf("Pp = %d, want %d", got.Pp, wantPP)
 	}
 	if got.Accuracy != 98.5 {
 		t.Fatalf("Accuracy = %v, want 98.5", got.Accuracy)
 	}
 	if got.BanchoRank <= 0 {
 		t.Fatalf("BanchoRank = %d, want > 0", got.BanchoRank)
+	}
+	if base := db.banchoStats[key(localUserID, 0)]; math.Abs(base.BonusPp-wantBonus) > 1e-6 {
+		t.Fatalf("base.BonusPp = %v, want %v", base.BonusPp, wantBonus)
 	}
 	if fake.CountRequests("/rankings/") == 0 {
 		t.Fatal("expected a ranking lookup to estimate rank")
@@ -391,8 +417,8 @@ func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 		{PP: 400, AccuracyPercent: 98},
 		{PP: 300, AccuracyPercent: 97},
 	})
-	if got2.Pp != 1151 || math.Abs(got2.Accuracy-wantAcc) > 1e-6 || got2.BanchoRank <= 0 {
-		t.Fatalf("got2 = %+v, want pp 1151 acc %v rank > 0", got2, wantAcc)
+	if got2.Pp != wantPP || math.Abs(got2.Accuracy-wantAcc) > 1e-6 || got2.BanchoRank <= 0 {
+		t.Fatalf("got2 = %+v, want pp %d acc %v rank > 0", got2, wantPP, wantAcc)
 	}
 
 	// When Bancho reports 0 pp and has no best scores, stay at 0 with no ranking lookup.

@@ -62,6 +62,21 @@ func better(a, b BestScore) int {
 	return cmp.Compare(b.Score, a.Score)
 }
 
+const (
+	bonusPPMax       = 416.6667
+	bonusPPDecay     = 0.995
+	bonusPPMaxScores = 1000
+)
+
+// BonusPP computes osu!'s bonus pp for n distinct ranked beatmap scores:
+// 416.6667 * (1 - 0.995^min(1000, n)).
+func BonusPP(n int64) float64 {
+	if n <= 0 {
+		return 0
+	}
+	return bonusPPMax * (1 - math.Pow(bonusPPDecay, float64(min(n, bonusPPMaxScores))))
+}
+
 // WeightedPP is Σ pp·0.95^i over scores sorted by pp descending.
 func WeightedPP(scores []BestScore) float64 {
 	var pp float64
@@ -135,8 +150,15 @@ func Recalculate(ctx context.Context, q sqlc.Querier, api *officialosu.Client, l
 		return Stats{}, fmt.Errorf("list local best scores: %w", err)
 	}
 	merged, localEntered := MergeBestScores(banchoBestScores(rows), localBestScores(local))
-	pp := WeightedPP(merged) + base.BonusPp
-	if !localEntered && (base.BasePp > 0 || pp <= 0) {
+	weighted := WeightedPP(merged)
+	bonusPP := base.BonusPp
+	if base.BasePp <= 0 && bonusPP <= 0 && weighted > 0 {
+		rankedScores := max(int64(len(merged)),
+			int64(base.BaseXhCount)+int64(base.BaseXCount)+int64(base.BaseShCount)+int64(base.BaseSCount)+int64(base.BaseACount))
+		bonusPP = BonusPP(rankedScores)
+	}
+	pp := weighted + bonusPP
+	if !localEntered && (base.BasePp > 0 || weighted <= 0) {
 		return unchanged, nil
 	}
 	acc := WeightedAccuracy(merged)
@@ -220,9 +242,16 @@ func SyncMode(ctx context.Context, q sqlc.Querier, api *officialosu.Client, logg
 	slices.SortFunc(entries, better)
 
 	st := user.Statistics
+	weighted := WeightedPP(entries)
+	bonusPP := max(0, st.PP-weighted)
+	if st.PP <= 0 && weighted > 0 {
+		rankedScores := max(int64(len(entries)),
+			st.GradeCounts.SSH+st.GradeCounts.SS+st.GradeCounts.SH+st.GradeCounts.S+st.GradeCounts.A)
+		bonusPP = BonusPP(rankedScores)
+	}
 	base := sqlc.BanchoUserStat{
 		UserID: userID, Mode: mode,
-		BasePp: st.PP, BonusPp: max(0, st.PP-WeightedPP(entries)), BaseRank: st.GlobalRank,
+		BasePp: st.PP, BonusPp: bonusPP, BaseRank: st.GlobalRank,
 		BaseAccuracy: st.HitAccuracy, BaseRankedScore: st.RankedScore, BaseTotalScore: st.TotalScore,
 		BasePlays: clamp32(st.PlayCount), BasePlaytime: clamp32(st.PlayTime), BaseMaxCombo: clamp32(st.MaximumCombo),
 		BaseTotalHits: clamp32(st.TotalHits), BaseXhCount: clamp32(st.GradeCounts.SSH),

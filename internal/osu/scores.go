@@ -600,7 +600,7 @@ func (s *Server) rankedStats(ctx context.Context, user sqlc.User, st *sqlc.UserS
 			return err
 		}
 	}
-	best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 100})
+	best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 1000})
 	if err != nil {
 		return err
 	}
@@ -646,8 +646,8 @@ func adjustGradeCount(st *sqlc.UserStat, grade string, delta int32) {
 	}
 }
 
-// weightedAccPP computes bancho.py's weighted accuracy and pp over best
-// scores sorted by pp descending.
+// weightedAccPP computes osu!'s weighted accuracy and pp (including bonus pp)
+// over best scores sorted by pp descending.
 func weightedAccPP(best []sqlc.Score) (float64, int32) {
 	if len(best) == 0 {
 		return 0, 0
@@ -660,7 +660,7 @@ func weightedAccPP(best []sqlc.Score) (float64, int32) {
 	}
 	n := float64(len(best))
 	acc *= 1 / (20 * (1 - math.Pow(0.95, n)))
-	pp += 416.6667 * (1 - math.Pow(0.9994, n))
+	pp += impersonate.BonusPP(int64(len(best)))
 	return acc, int32(math.Round(pp))
 }
 

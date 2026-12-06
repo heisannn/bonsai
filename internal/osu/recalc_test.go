@@ -221,7 +221,7 @@ func TestRecalculateAllModes(t *testing.T) {
 		}
 	}
 	for mode := range int16(4) {
-		best, _ := h.db.ListUserBestScores(t.Context(), sqlc.ListUserBestScoresParams{UserID: 1001, Mode: mode, MaxRows: 100})
+		best, _ := h.db.ListUserBestScores(t.Context(), sqlc.ListUserBestScoresParams{UserID: 1001, Mode: mode, MaxRows: 1000})
 		wantAcc, wantPP := weightedAccPP(best)
 		got := h.db.stats[[2]int32{1001, int32(mode)}]
 		want := lifetimeStats
