@@ -10,6 +10,28 @@ import (
 	"github.com/google/uuid"
 )
 
+type BanchoBestScore struct {
+	UserID        int32
+	Mode          int16
+	BanchoScoreID int64
+	BeatmapID     int32
+	MapMd5        string
+	Score         int64
+	Pp            float64
+	Accuracy      float64
+	MaxCombo      int32
+	Mods          int32
+	N300          int32
+	N100          int32
+	N50           int32
+	Nmiss         int32
+	Nkatu         int32
+	Ngeki         int32
+	Grade         string
+	Perfect       bool
+	PlayedAt      time.Time
+}
+
 type BanchoSession struct {
 	Token         uuid.UUID
 	UserID        int32
@@ -21,6 +43,27 @@ type BanchoSession struct {
 	LastSeenAt    time.Time
 	CreatedAt     time.Time
 	Mode          int16
+}
+
+type BanchoUserStat struct {
+	UserID          int32
+	Mode            int16
+	BasePp          float64
+	BonusPp         float64
+	BaseRank        int32
+	BaseAccuracy    float64
+	BaseRankedScore int64
+	BaseTotalScore  int64
+	BasePlays       int32
+	BasePlaytime    int32
+	BaseMaxCombo    int32
+	BaseTotalHits   int32
+	BaseXhCount     int32
+	BaseXCount      int32
+	BaseShCount     int32
+	BaseSCount      int32
+	BaseACount      int32
+	SyncedAt        time.Time
 }
 
 type Beatmap struct {
@@ -124,16 +167,17 @@ type Score struct {
 }
 
 type User struct {
-	ID         int32
-	Name       string
-	SafeName   string
-	Email      string
-	PwBcrypt   string
-	Privileges int32
-	Country    string
-	SilenceEnd *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID           int32
+	Name         string
+	SafeName     string
+	Email        string
+	PwBcrypt     string
+	Privileges   int32
+	Country      string
+	SilenceEnd   *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	BanchoUserID *int32
 }
 
 type UserStat struct {
@@ -153,4 +197,5 @@ type UserStat struct {
 	ShCount     int32
 	SCount      int32
 	ACount      int32
+	BanchoRank  int32
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
+	"github.com/heisannn/bonsai/internal/officialosu"
 )
 
 const (
@@ -34,13 +35,17 @@ func ProvideServer(i do.Injector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	official, err := do.Invoke[*officialosu.Client](i)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), startupTimeout)
 	defer cancel()
 	// Sessions live in memory, so rows left by a previous process are dead.
 	if _, err := q.DeleteStaleSessions(ctx, time.Now()); err != nil {
 		return nil, err
 	}
-	srv := NewServer(q, cfg, logger)
+	srv := NewServer(q, cfg, logger, official)
 	if err := srv.LoadChannels(ctx); err != nil {
 		return nil, err
 	}

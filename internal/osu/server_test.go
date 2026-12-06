@@ -31,6 +31,7 @@ import (
 	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
 )
 
@@ -53,6 +54,8 @@ type fakeDB struct {
 	statsModes  []int16
 	dmReads     []sqlc.MarkDirectMessagesReadParams
 	replayViews int
+	banchoStats map[[2]int32]sqlc.BanchoUserStat
+	banchoBest  []sqlc.BanchoBestScore
 }
 
 func newFakeDB() *fakeDB {
@@ -428,7 +431,7 @@ func (f *fakeDB) UpdateUserStats(_ context.Context, p sqlc.UpdateUserStatsParams
 	f.stats[[2]int32{p.UserID, int32(p.Mode)}] = sqlc.UserStat{UserID: p.UserID, Mode: p.Mode,
 		TotalScore: p.TotalScore, RankedScore: p.RankedScore, Pp: p.Pp, Plays: p.Plays, Playtime: p.Playtime,
 		Accuracy: p.Accuracy, MaxCombo: p.MaxCombo, TotalHits: p.TotalHits, XhCount: p.XhCount,
-		XCount: p.XCount, ShCount: p.ShCount, SCount: p.SCount, ACount: p.ACount}
+		XCount: p.XCount, ShCount: p.ShCount, SCount: p.SCount, ACount: p.ACount, BanchoRank: p.BanchoRank}
 	return nil
 }
 
@@ -507,7 +510,8 @@ func newHarnessWithStore(t *testing.T, store cache.Store, mutate ...func(*config
 		m(&cfg)
 	}
 	e := echo.New()
-	Register(e, NewServer(f, cfg, nil, slog.New(slog.DiscardHandler), store))
+	logger := slog.New(slog.DiscardHandler)
+	Register(e, NewServer(f, cfg, nil, logger, store, officialosu.New(cfg, nil, store, logger)))
 	return &harness{t: t, db: f, cfg: cfg, e: e}
 }
 
@@ -1408,32 +1412,6 @@ func TestGetScoresOfficialStaysLocal(t *testing.T) {
 	// So does a malformed body.
 	o.status, o.body = http.StatusOK, "not json"
 	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, localBoard)
-}
-
-func TestOfficialModConversion(t *testing.T) {
-	for _, tc := range []struct {
-		mods     int32
-		acronyms []string
-	}{
-		{0, []string{"NM"}},
-		{8 | 64, []string{"HD", "DT"}},
-		{8 | 64 | 512, []string{"HD", "NC"}},
-		{32 | 16384, []string{"PF"}},
-		{1 << 15, []string{"4K"}},
-		{1<<29 | 1<<30, []string{"V2", "MR"}},
-	} {
-		if got := modsToAcronyms(tc.mods); !slices.Equal(got, tc.acronyms) {
-			t.Errorf("modsToAcronyms(%d) = %v, want %v", tc.mods, got, tc.acronyms)
-		}
-		if tc.mods != 0 {
-			if got := acronymsToMods(tc.acronyms); got != tc.mods {
-				t.Errorf("acronymsToMods(%v) = %d, want %d", tc.acronyms, got, tc.mods)
-			}
-		}
-	}
-	if got := acronymsToMods([]string{"NM", "CL", "HD"}); got != 8 {
-		t.Errorf("unknown acronyms: got %d, want 8", got)
-	}
 }
 
 func TestParseOfficialScoresCaps(t *testing.T) {

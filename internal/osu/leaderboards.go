@@ -1,6 +1,7 @@
 package osu
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -171,34 +172,70 @@ func (s *Server) GetScores(c *echo.Context, params osuapi.GetScoresParams) error
 		return text(c, strings.Join(append(lines, "", ""), "\n"))
 	}
 
-	best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: bm.Md5, Mode: mode})
+	pb, hasPB, err := s.personalBest(ctx, user, bm.Md5, mode, orderByPp)
 	switch {
-	case err == nil:
-		var rank int32
-		if fromOfficial {
-			// Official leaderboards are vanilla only, so they rank by score.
-			rank = 1
-			for _, e := range entries {
-				if e.Value > best.Score {
-					rank++
-				}
-			}
-		} else {
-			rank, err = s.q.GetScoreRank(ctx, sqlc.GetScoreRankParams{
-				MapMd5: bm.Md5, Mode: mode, OrderByPp: orderByPp, Pp: best.Pp, Score: best.Score,
-			})
-			if err != nil {
-				return err
+	case err != nil:
+		return err
+	case !hasPB:
+		lines = append(lines, "")
+	case fromOfficial:
+		// Official leaderboards are vanilla only, so they rank by score.
+		rank := int32(1)
+		for _, e := range entries {
+			if e.Value > pb.score {
+				rank++
 			}
 		}
-		lines = append(lines, formatScoreLine(entryFromLocalScore(best, user.Name, orderByPp), rank))
-	case isNotFound(err):
-		lines = append(lines, "")
+		lines = append(lines, formatScoreLine(pb.entry, rank))
 	default:
-		return err
+		rank, err := s.q.GetScoreRank(ctx, sqlc.GetScoreRankParams{
+			MapMd5: bm.Md5, Mode: mode, OrderByPp: orderByPp, Pp: pb.pp, Score: pb.score,
+		})
+		if err != nil {
+			return err
+		}
+		lines = append(lines, formatScoreLine(pb.entry, rank))
 	}
 	for i, e := range entries {
 		lines = append(lines, formatScoreLine(e, int32(i+1)))
 	}
 	return text(c, strings.Join(lines, "\n"))
+}
+
+type personalBest struct {
+	entry leaderboardEntry
+	pp    float64
+	score int64
+	grade string
+}
+
+func (s *Server) personalBest(ctx context.Context, user sqlc.User, md5 string, mode int16, orderByPp bool) (personalBest, bool, error) {
+	var pb personalBest
+	found := false
+	local, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: md5, Mode: mode})
+	switch {
+	case err == nil:
+		pb = personalBest{entry: entryFromLocalScore(local, user.Name, orderByPp), pp: local.Pp, score: local.Score, grade: local.Grade}
+		found = true
+	case !isNotFound(err):
+		return personalBest{}, false, err
+	}
+	if !impersonated(user, mode) {
+		return pb, found, nil
+	}
+	b, err := s.q.GetBanchoBestScoreByMap(ctx, sqlc.GetBanchoBestScoreByMapParams{UserID: user.ID, MapMd5: md5, Mode: mode})
+	switch {
+	case isNotFound(err):
+		return pb, found, nil
+	case err != nil:
+		return personalBest{}, false, err
+	}
+	if found && b.Score <= pb.score {
+		return pb, true, nil
+	}
+	return personalBest{entry: leaderboardEntry{
+		ID: b.BanchoScoreID, UserID: user.ID, UserName: user.Name, Value: b.Score, MaxCombo: b.MaxCombo,
+		N50: b.N50, N100: b.N100, N300: b.N300, Nmiss: b.Nmiss, Nkatu: b.Nkatu, Ngeki: b.Ngeki,
+		Perfect: b.Perfect, Mods: b.Mods, PlayedAt: b.PlayedAt, HasReplay: false,
+	}, pp: b.Pp, score: b.Score, grade: b.Grade}, true, nil
 }

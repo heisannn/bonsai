@@ -109,3 +109,66 @@ func TestQueries(t *testing.T) {
 		t.Fatalf("GetScoreRank = %d, %v", r, err)
 	}
 }
+
+func TestImpersonationQueries(t *testing.T) {
+	q := openTestDB(t)
+	ctx := context.Background()
+
+	safe := "bancho_" + uuid.NewString()[:8]
+	bancho := int32(777)
+	u, err := q.CreateImpersonationUser(ctx, sqlc.CreateImpersonationUserParams{
+		Name: "Heartz", SafeName: safe, Email: safe + "@impersonate.invalid", PwBcrypt: "x", Privileges: 7,
+		Country: "JP", BanchoUserID: &bancho,
+	})
+	if err != nil || u.BanchoUserID == nil || *u.BanchoUserID != 777 {
+		t.Fatalf("CreateImpersonationUser = %+v, %v", u, err)
+	}
+	renamed := int32(778)
+	u, err = q.UpdateImpersonationUser(ctx, sqlc.UpdateImpersonationUserParams{ID: u.ID, Name: "Heartz2", Country: "KR", BanchoUserID: &renamed})
+	if err != nil || u.Name != "Heartz2" || *u.BanchoUserID != 778 || u.Country != "KR" {
+		t.Fatalf("UpdateImpersonationUser = %+v, %v", u, err)
+	}
+
+	if err := q.CreateUserStats(ctx, sqlc.CreateUserStatsParams{UserID: u.ID, Modes: []int16{0}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpdateUserStats(ctx, sqlc.UpdateUserStatsParams{UserID: u.ID, Mode: 0, Pp: 15000, BanchoRank: 5000}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: u.ID, Mode: 0}); err != nil || st.BanchoRank != 5000 {
+		t.Fatalf("GetUserStats = %+v, %v", st, err)
+	}
+
+	for range 2 { // the upsert converges
+		if err := q.UpsertBanchoUserStats(ctx, sqlc.UpsertBanchoUserStatsParams{UserID: u.ID, Mode: 0, BasePp: 15000, BonusPp: 100, BaseRank: 5000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st, err := q.GetBanchoUserStats(ctx, sqlc.GetBanchoUserStatsParams{UserID: u.ID, Mode: 0}); err != nil || st.BaseRank != 5000 || st.BonusPp != 100 {
+		t.Fatalf("GetBanchoUserStats = %+v, %v", st, err)
+	}
+
+	md5 := "0123456789abcdef0123456789abcdef"
+	for _, s := range []sqlc.InsertBanchoBestScoreParams{
+		{UserID: u.ID, Mode: 0, BanchoScoreID: 1, BeatmapID: 10, MapMd5: md5, Score: 100, Pp: 300, Grade: "S"},
+		{UserID: u.ID, Mode: 0, BanchoScoreID: 2, BeatmapID: 11, MapMd5: "", Score: 50, Pp: 500, Grade: "A"},
+		{UserID: u.ID, Mode: 0, BanchoScoreID: 2, BeatmapID: 11, MapMd5: "", Score: 50, Pp: 400, Grade: "A"}, // same id: updates
+	} {
+		if err := q.InsertBanchoBestScore(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	best, err := q.ListBanchoBestScores(ctx, sqlc.ListBanchoBestScoresParams{UserID: u.ID, Mode: 0})
+	if err != nil || len(best) != 2 || best[0].Pp != 400 || best[1].Pp != 300 {
+		t.Fatalf("ListBanchoBestScores = %+v, %v", best, err)
+	}
+	if b, err := q.GetBanchoBestScoreByMap(ctx, sqlc.GetBanchoBestScoreByMapParams{UserID: u.ID, MapMd5: md5, Mode: 0}); err != nil || b.BanchoScoreID != 1 {
+		t.Fatalf("GetBanchoBestScoreByMap = %+v, %v", b, err)
+	}
+	if err := q.DeleteBanchoBestScores(ctx, sqlc.DeleteBanchoBestScoresParams{UserID: u.ID, Mode: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if best, err := q.ListBanchoBestScores(ctx, sqlc.ListBanchoBestScoresParams{UserID: u.ID, Mode: 0}); err != nil || len(best) != 0 {
+		t.Fatalf("after delete = %+v, %v", best, err)
+	}
+}

@@ -24,6 +24,7 @@ type Config struct {
 
 	OfficialOsuURL      string // OFFICIAL_OSU_URL
 	OfficialBeatmapsURL string // OFFICIAL_BEATMAPS_URL
+	OfficialAvatarsURL  string // OFFICIAL_AVATARS_URL
 	OsuAPIClientID      string // OSU_API_CLIENT_ID
 	OsuAPIClientSecret  string // OSU_API_CLIENT_SECRET
 	RedirectOsuURLs     bool   // REDIRECT_OSU_URLS
@@ -49,6 +50,7 @@ func Default() Config {
 		MirrorDownloadURL:   "https://catboy.best/d",
 		OfficialOsuURL:      "https://osu.ppy.sh",
 		OfficialBeatmapsURL: "https://b.ppy.sh",
+		OfficialAvatarsURL:  "https://a.ppy.sh",
 		RedirectOsuURLs:     true,
 	}
 }
@@ -102,6 +104,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	str("MIRROR_DOWNLOAD_URL", &c.MirrorDownloadURL)
 	str("OFFICIAL_OSU_URL", &c.OfficialOsuURL)
 	str("OFFICIAL_BEATMAPS_URL", &c.OfficialBeatmapsURL)
+	str("OFFICIAL_AVATARS_URL", &c.OfficialAvatarsURL)
 	str("OSU_API_CLIENT_ID", &c.OsuAPIClientID)
 	str("OSU_API_CLIENT_SECRET", &c.OsuAPIClientSecret)
 	boolean("REDIRECT_OSU_URLS", &c.RedirectOsuURLs)

@@ -12,6 +12,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
+	"github.com/heisannn/bonsai/internal/officialosu"
 )
 
 // ProvideHTTPClient returns the client used for beatmap mirror requests.
@@ -41,7 +42,11 @@ func ProvideServer(i do.Injector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewServer(q, cfg, client, logger, store), nil
+	official, err := do.Invoke[*officialosu.Client](i)
+	if err != nil {
+		return nil, err
+	}
+	return NewServer(q, cfg, client, logger, store, official), nil
 }
 
 // ProvideRoutes mounts the osu.* handlers.

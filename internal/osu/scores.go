@@ -1,6 +1,7 @@
 package osu
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -18,6 +19,8 @@ import (
 	osuapi "github.com/heisannn/bonsai/internal/api/osu"
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/impersonate"
+	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
 )
 
@@ -279,7 +282,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	} else if err != nil {
 		return err
 	}
-	globalRankBefore, err := s.globalRank(c, user.ID, sub.mode)
+	globalRankBefore, err := s.globalRank(c, user, statsBefore)
 	if err != nil {
 		return err
 	}
@@ -333,7 +336,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 		elapsedField = "st"
 	}
 	elapsedMs, _ := strconv.Atoi(get(elapsedField))
-	statsAfter, err := s.updateStats(c, statsBefore, sub, sc, bm, prev, hasPrev, elapsedMs)
+	statsAfter, err := s.updateStats(c, user, statsBefore, sub, sc, bm, prev, hasPrev, elapsedMs)
 	if err != nil {
 		return err
 	}
@@ -343,7 +346,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	if !sub.passed {
 		return text(c, "error: no")
 	}
-	globalRankAfter, err := s.globalRank(c, user.ID, sub.mode)
+	globalRankAfter, err := s.globalRank(c, user, statsAfter)
 	if err != nil {
 		return err
 	}
@@ -393,8 +396,11 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	return text(c, strings.Join(parts, "|"))
 }
 
-func (s *Server) globalRank(c *echo.Context, userID int32, mode int16) (int32, error) {
-	rank, err := s.q.GetGlobalRank(c.Request().Context(), sqlc.GetGlobalRankParams{UserID: userID, Mode: mode})
+func (s *Server) globalRank(c *echo.Context, user sqlc.User, st sqlc.UserStat) (int32, error) {
+	if impersonated(user, st.Mode) {
+		return st.BanchoRank, nil
+	}
+	rank, err := s.q.GetGlobalRank(c.Request().Context(), sqlc.GetGlobalRankParams{UserID: user.ID, Mode: st.Mode})
 	if isNotFound(err) {
 		return 0, nil
 	}
@@ -430,7 +436,7 @@ func (s *Server) saveReplay(c *echo.Context, user sqlc.User, scoreID int64, fh *
 }
 
 // updateStats folds a new score into the player's stats and returns them.
-func (s *Server) updateStats(c *echo.Context, st sqlc.UserStat, sub submission, sc sqlc.Score, bm sqlc.Beatmap,
+func (s *Server) updateStats(c *echo.Context, user sqlc.User, st sqlc.UserStat, sub submission, sc sqlc.Score, bm sqlc.Beatmap,
 	prev sqlc.Score, hasPrev bool, elapsedMs int) (sqlc.UserStat, error) {
 	ctx := c.Request().Context()
 	if elapsedMs > 0 {
@@ -452,20 +458,52 @@ func (s *Server) updateStats(c *echo.Context, st sqlc.UserStat, sub submission, 
 		if hasPrev {
 			adjustGradeCount(&st, prev.Grade, -1)
 		}
-		best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 100})
-		if err != nil {
-			return st, err
+		merged := false
+		if impersonated(user, st.Mode) {
+			var err error
+			if merged, err = s.mergeBanchoStats(ctx, &st); err != nil {
+				return st, err
+			}
 		}
-		st.Accuracy, st.Pp = weightedAccPP(best)
+		if !merged {
+			best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 100})
+			if err != nil {
+				return st, err
+			}
+			st.Accuracy, st.Pp = weightedAccPP(best)
+		}
 	}
 
 	err := s.q.UpdateUserStats(ctx, sqlc.UpdateUserStatsParams{
 		UserID: st.UserID, Mode: st.Mode, TotalScore: st.TotalScore, RankedScore: st.RankedScore,
 		Pp: st.Pp, Plays: st.Plays, Playtime: st.Playtime, Accuracy: st.Accuracy, MaxCombo: st.MaxCombo,
 		TotalHits: st.TotalHits, XhCount: st.XhCount, XCount: st.XCount, ShCount: st.ShCount,
-		SCount: st.SCount, ACount: st.ACount,
+		SCount: st.SCount, ACount: st.ACount, BanchoRank: st.BanchoRank,
 	})
 	return st, err
+}
+
+func impersonated(user sqlc.User, mode int16) bool {
+	_, vanilla := officialosu.ModeName(mode)
+	return user.BanchoUserID != nil && vanilla
+}
+
+func (s *Server) mergeBanchoStats(ctx context.Context, st *sqlc.UserStat) (bool, error) {
+	base, err := s.q.GetBanchoUserStats(ctx, sqlc.GetBanchoUserStatsParams{UserID: st.UserID, Mode: st.Mode})
+	if isNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	combined, err := impersonate.Recalculate(ctx, s.q, s.official, s.logger, st.UserID, st.Mode, base)
+	if err != nil {
+		return false, err
+	}
+	st.Pp = int32(math.Round(combined.PP))
+	st.Accuracy = combined.AccuracyPercent
+	st.BanchoRank = combined.Rank
+	return true, nil
 }
 
 func adjustGradeCount(st *sqlc.UserStat, grade string, delta int32) {

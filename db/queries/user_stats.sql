@@ -23,16 +23,17 @@ UPDATE user_stats SET
     x_count = $12,
     sh_count = $13,
     s_count = $14,
-    a_count = $15
+    a_count = $15,
+    bancho_rank = $16
 WHERE user_id = $1 AND mode = $2;
 
 -- name: IncrementReplayViews :exec
 UPDATE user_stats SET replay_views = replay_views + 1 WHERE user_id = $1 AND mode = $2;
 
 -- name: GetGlobalRank :one
--- Rank among unrestricted users by pp; 0 when the user has no pp.
+-- Rank among unrestricted local users by pp; 0 when the user has no pp.
 SELECT CASE WHEN s.pp = 0 THEN 0 ELSE (
     SELECT count(*) + 1 FROM user_stats o JOIN users u ON u.id = o.user_id
-    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1
+    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1 AND u.bancho_user_id IS NULL
 ) END::int AS rank
 FROM user_stats s WHERE s.user_id = $1 AND s.mode = $2;

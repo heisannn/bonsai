@@ -28,7 +28,7 @@ func (q *Queries) CreateUserStats(ctx context.Context, arg CreateUserStatsParams
 const getGlobalRank = `-- name: GetGlobalRank :one
 SELECT CASE WHEN s.pp = 0 THEN 0 ELSE (
     SELECT count(*) + 1 FROM user_stats o JOIN users u ON u.id = o.user_id
-    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1
+    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1 AND u.bancho_user_id IS NULL
 ) END::int AS rank
 FROM user_stats s WHERE s.user_id = $1 AND s.mode = $2
 `
@@ -38,7 +38,7 @@ type GetGlobalRankParams struct {
 	Mode   int16
 }
 
-// Rank among unrestricted users by pp; 0 when the user has no pp.
+// Rank among unrestricted local users by pp; 0 when the user has no pp.
 func (q *Queries) GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (int32, error) {
 	row := q.db.QueryRow(ctx, getGlobalRank, arg.UserID, arg.Mode)
 	var rank int32
@@ -47,7 +47,7 @@ func (q *Queries) GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (i
 }
 
 const getUserStats = `-- name: GetUserStats :one
-SELECT user_id, mode, total_score, ranked_score, pp, plays, playtime, accuracy, max_combo, total_hits, replay_views, xh_count, x_count, sh_count, s_count, a_count FROM user_stats WHERE user_id = $1 AND mode = $2
+SELECT user_id, mode, total_score, ranked_score, pp, plays, playtime, accuracy, max_combo, total_hits, replay_views, xh_count, x_count, sh_count, s_count, a_count, bancho_rank FROM user_stats WHERE user_id = $1 AND mode = $2
 `
 
 type GetUserStatsParams struct {
@@ -75,6 +75,7 @@ func (q *Queries) GetUserStats(ctx context.Context, arg GetUserStatsParams) (Use
 		&i.ShCount,
 		&i.SCount,
 		&i.ACount,
+		&i.BanchoRank,
 	)
 	return i, err
 }
@@ -94,7 +95,7 @@ func (q *Queries) IncrementReplayViews(ctx context.Context, arg IncrementReplayV
 }
 
 const listUserStats = `-- name: ListUserStats :many
-SELECT user_id, mode, total_score, ranked_score, pp, plays, playtime, accuracy, max_combo, total_hits, replay_views, xh_count, x_count, sh_count, s_count, a_count FROM user_stats WHERE user_id = $1 ORDER BY mode
+SELECT user_id, mode, total_score, ranked_score, pp, plays, playtime, accuracy, max_combo, total_hits, replay_views, xh_count, x_count, sh_count, s_count, a_count, bancho_rank FROM user_stats WHERE user_id = $1 ORDER BY mode
 `
 
 func (q *Queries) ListUserStats(ctx context.Context, userID int32) ([]UserStat, error) {
@@ -123,6 +124,7 @@ func (q *Queries) ListUserStats(ctx context.Context, userID int32) ([]UserStat, 
 			&i.ShCount,
 			&i.SCount,
 			&i.ACount,
+			&i.BanchoRank,
 		); err != nil {
 			return nil, err
 		}
@@ -148,7 +150,8 @@ UPDATE user_stats SET
     x_count = $12,
     sh_count = $13,
     s_count = $14,
-    a_count = $15
+    a_count = $15,
+    bancho_rank = $16
 WHERE user_id = $1 AND mode = $2
 `
 
@@ -168,6 +171,7 @@ type UpdateUserStatsParams struct {
 	ShCount     int32
 	SCount      int32
 	ACount      int32
+	BanchoRank  int32
 }
 
 func (q *Queries) UpdateUserStats(ctx context.Context, arg UpdateUserStatsParams) error {
@@ -187,6 +191,7 @@ func (q *Queries) UpdateUserStats(ctx context.Context, arg UpdateUserStatsParams
 		arg.ShCount,
 		arg.SCount,
 		arg.ACount,
+		arg.BanchoRank,
 	)
 	return err
 }

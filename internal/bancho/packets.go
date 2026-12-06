@@ -91,7 +91,11 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 
 	var stats modeStats
 	if statsChanged {
-		if stats, err = s.loadStats(ctx, p.UserID, statsMode(a.Mode, mods)); err != nil {
+		mode := statsMode(a.Mode, mods)
+		if p.impersonated() {
+			s.syncBanchoModeOnce(ctx, p.UserID, *p.BanchoUserID, int16(mode))
+		}
+		if stats, err = s.loadStats(ctx, p.UserID, mode, p.impersonated()); err != nil {
 			return err
 		}
 	}
@@ -295,7 +299,7 @@ func (s *Server) handleRequestStatusUpdate(ctx context.Context, p *PlayerSession
 	s.hub.mu.Lock()
 	mode := statsMode(p.Mode, p.Mods)
 	s.hub.mu.Unlock()
-	stats, err := s.loadStats(ctx, p.UserID, mode)
+	stats, err := s.loadStats(ctx, p.UserID, mode, p.impersonated())
 	if err != nil {
 		return err
 	}

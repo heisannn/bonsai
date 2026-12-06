@@ -32,3 +32,13 @@ UPDATE users SET silence_end = $2, updated_at = now() WHERE id = $1;
 
 -- name: UpdateUserPassword :exec
 UPDATE users SET pw_bcrypt = $2, updated_at = now() WHERE id = $1;
+
+-- name: CreateImpersonationUser :one
+INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country, bancho_user_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING *;
+
+-- name: UpdateImpersonationUser :one
+UPDATE users SET name = $2, country = $3, bancho_user_id = $4, updated_at = now()
+WHERE id = $1
+RETURNING *;

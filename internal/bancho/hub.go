@@ -52,7 +52,8 @@ type PlayerSession struct {
 	Friends           map[int32]struct{}
 
 	// IsTourney marks a tournament-client session; a user may hold several.
-	IsTourney bool
+	IsTourney    bool
+	BanchoUserID *int32
 
 	LoginTime time.Time
 	LastSeen  time.Time
@@ -62,7 +63,8 @@ type PlayerSession struct {
 	queue bytes.Buffer
 }
 
-func (s *PlayerSession) restricted() bool { return !s.Privileges.Has(auth.PrivUnrestricted) }
+func (s *PlayerSession) restricted() bool   { return !s.Privileges.Has(auth.PrivUnrestricted) }
+func (s *PlayerSession) impersonated() bool { return s.BanchoUserID != nil }
 
 func (s *PlayerSession) enqueue(pkts ...[]byte) {
 	for _, p := range pkts {

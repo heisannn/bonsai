@@ -65,12 +65,12 @@ func (s *Server) GetBeatmapInfo(c *echo.Context, params osuapi.GetBeatmapInfoPar
 			continue
 		}
 		grades := [4]string{"N", "N", "N", "N"}
-		best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: bm.Md5, Mode: mode})
-		switch {
-		case err == nil:
-			grades[mode] = best.Grade
-		case !isNotFound(err):
+		pb, found, err := s.personalBest(ctx, user, bm.Md5, mode, false)
+		if err != nil {
 			return err
+		}
+		if found {
+			grades[mode] = pb.grade
 		}
 		lines = append(lines, fmt.Sprintf("%d|%d|%d|%s|%d|%s", i, bm.ID, bm.SetID, bm.Md5, apiStatus, strings.Join(grades[:], "|")))
 	}

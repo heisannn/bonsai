@@ -24,6 +24,7 @@ import (
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
+	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu"
 )
 
@@ -149,10 +150,10 @@ func TestServiceGraphsAreComplete(t *testing.T) {
 		do.OverrideValue[sqlc.Querier](i, stubQuerier{})
 	}
 	for name, pkgs := range map[string][]func(do.Injector){
-		"bancho":   {config.Package, httpserver.Package, db.Package, bancho.Package},
-		"osu":      {config.Package, httpserver.Package, db.Package, cache.Package, osu.Package},
+		"bancho":   {config.Package, httpserver.Package, db.Package, cache.Package, officialosu.Package, bancho.Package},
+		"osu":      {config.Package, httpserver.Package, db.Package, cache.Package, officialosu.Package, osu.Package},
 		"beatmaps": {config.Package, httpserver.Package, beatmaps.Package},
-		"avatars":  {config.Package, httpserver.Package, avatars.Package},
+		"avatars":  {config.Package, httpserver.Package, db.Package, avatars.Package},
 		"assets":   {config.Package, httpserver.Package, assets.Package},
 	} {
 		t.Run(name, func(t *testing.T) {

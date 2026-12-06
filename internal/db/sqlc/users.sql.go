@@ -10,10 +10,53 @@ import (
 	"time"
 )
 
+const createImpersonationUser = `-- name: CreateImpersonationUser :one
+INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country, bancho_user_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
+`
+
+type CreateImpersonationUserParams struct {
+	Name         string
+	SafeName     string
+	Email        string
+	PwBcrypt     string
+	Privileges   int32
+	Country      string
+	BanchoUserID *int32
+}
+
+func (q *Queries) CreateImpersonationUser(ctx context.Context, arg CreateImpersonationUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createImpersonationUser,
+		arg.Name,
+		arg.SafeName,
+		arg.Email,
+		arg.PwBcrypt,
+		arg.Privileges,
+		arg.Country,
+		arg.BanchoUserID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.SafeName,
+		&i.Email,
+		&i.PwBcrypt,
+		&i.Privileges,
+		&i.Country,
+		&i.SilenceEnd,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.BanchoUserID,
+	)
+	return i, err
+}
+
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
 `
 
 type CreateUserParams struct {
@@ -46,6 +89,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.SilenceEnd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BanchoUserID,
 	)
 	return i, err
 }
@@ -62,7 +106,7 @@ func (q *Queries) EmailExists(ctx context.Context, email string) (bool, error) {
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at FROM users WHERE email = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -79,12 +123,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.SilenceEnd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BanchoUserID,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at FROM users WHERE id = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id int32) (User, error) {
@@ -101,12 +146,13 @@ func (q *Queries) GetUserByID(ctx context.Context, id int32) (User, error) {
 		&i.SilenceEnd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BanchoUserID,
 	)
 	return i, err
 }
 
 const getUserBySafeName = `-- name: GetUserBySafeName :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at FROM users WHERE safe_name = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE safe_name = $1
 `
 
 func (q *Queries) GetUserBySafeName(ctx context.Context, safeName string) (User, error) {
@@ -123,12 +169,13 @@ func (q *Queries) GetUserBySafeName(ctx context.Context, safeName string) (User,
 		&i.SilenceEnd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BanchoUserID,
 	)
 	return i, err
 }
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at FROM users WHERE id = ANY($1::int[]) ORDER BY id
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE id = ANY($1::int[]) ORDER BY id
 `
 
 func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, error) {
@@ -151,6 +198,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, erro
 			&i.SilenceEnd,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BanchoUserID,
 		); err != nil {
 			return nil, err
 		}
@@ -160,6 +208,43 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, erro
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateImpersonationUser = `-- name: UpdateImpersonationUser :one
+UPDATE users SET name = $2, country = $3, bancho_user_id = $4, updated_at = now()
+WHERE id = $1
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
+`
+
+type UpdateImpersonationUserParams struct {
+	ID           int32
+	Name         string
+	Country      string
+	BanchoUserID *int32
+}
+
+func (q *Queries) UpdateImpersonationUser(ctx context.Context, arg UpdateImpersonationUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, updateImpersonationUser,
+		arg.ID,
+		arg.Name,
+		arg.Country,
+		arg.BanchoUserID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.SafeName,
+		&i.Email,
+		&i.PwBcrypt,
+		&i.Privileges,
+		&i.Country,
+		&i.SilenceEnd,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.BanchoUserID,
+	)
+	return i, err
 }
 
 const updateUserCountry = `-- name: UpdateUserCountry :exec

@@ -21,6 +21,7 @@ import (
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/officialosu"
 )
 
 const (
@@ -35,11 +36,12 @@ const (
 
 // Server implements banchoapi.ServerInterface.
 type Server struct {
-	q      sqlc.Querier
-	cfg    config.Config
-	logger *slog.Logger
-	hub    *Hub
-	now    func() time.Time
+	q        sqlc.Querier
+	cfg      config.Config
+	logger   *slog.Logger
+	official *officialosu.Client
+	hub      *Hub
+	now      func() time.Time
 
 	sweepMu   sync.Mutex
 	stopSweep context.CancelFunc
@@ -52,8 +54,9 @@ var (
 )
 
 // NewServer returns a Server with no channels loaded; call LoadChannels.
-func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger) *Server {
-	return &Server{q: q, cfg: cfg, logger: logger, hub: NewHub(), now: time.Now}
+// official reads osu.ppy.sh for impersonation logins; nil disables them.
+func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger, official *officialosu.Client) *Server {
+	return &Server{q: q, cfg: cfg, logger: logger, official: official, hub: NewHub(), now: time.Now}
 }
 
 // Hub exposes the in-memory state.

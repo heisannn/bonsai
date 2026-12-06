@@ -8,6 +8,7 @@ import (
 
 	avatarsapi "github.com/heisannn/bonsai/internal/api/avatars"
 	"github.com/heisannn/bonsai/internal/config"
+	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
 )
 
@@ -17,7 +18,11 @@ func ProvideServer(i do.Injector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return New(filepath.Join(cfg.DataDir, "avatars")), nil
+	q, err := do.Invoke[sqlc.Querier](i)
+	if err != nil {
+		return nil, err
+	}
+	return New(filepath.Join(cfg.DataDir, "avatars"), q, cfg.OfficialAvatarsURL), nil
 }
 
 // ProvideRoutes mounts the avatars handlers.

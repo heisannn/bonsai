@@ -17,24 +17,28 @@ type Querier interface {
 	CountMapLeaderboard(ctx context.Context, arg CountMapLeaderboardParams) (int64, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (Comment, error)
 	CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) (DirectMessage, error)
+	CreateImpersonationUser(ctx context.Context, arg CreateImpersonationUserParams) (User, error)
 	// Score status: 0 = failed, 1 = submitted, 2 = best for (user, map, mode).
 	CreateScore(ctx context.Context, arg CreateScoreParams) (Score, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (BanchoSession, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserStats(ctx context.Context, arg CreateUserStatsParams) error
+	DeleteBanchoBestScores(ctx context.Context, arg DeleteBanchoBestScoresParams) error
 	DeleteSession(ctx context.Context, token uuid.UUID) error
 	DeleteSessionsByUser(ctx context.Context, userID int32) error
 	DeleteStaleSessions(ctx context.Context, before time.Time) (int64, error)
 	DemoteBestScores(ctx context.Context, arg DemoteBestScoresParams) error
 	EmailExists(ctx context.Context, email string) (bool, error)
 	GetAverageRating(ctx context.Context, mapMd5 string) (float64, error)
+	GetBanchoBestScoreByMap(ctx context.Context, arg GetBanchoBestScoreByMapParams) (BanchoBestScore, error)
+	GetBanchoUserStats(ctx context.Context, arg GetBanchoUserStatsParams) (BanchoUserStat, error)
 	GetBeatmapByFilename(ctx context.Context, filename string) (Beatmap, error)
 	GetBeatmapByID(ctx context.Context, id int32) (Beatmap, error)
 	GetBeatmapByMD5(ctx context.Context, md5 string) (Beatmap, error)
 	GetBeatmapset(ctx context.Context, id int32) (Beatmapset, error)
 	GetBestScore(ctx context.Context, arg GetBestScoreParams) (Score, error)
 	GetChannel(ctx context.Context, name string) (Channel, error)
-	// Rank among unrestricted users by pp; 0 when the user has no pp.
+	// Rank among unrestricted local users by pp; 0 when the user has no pp.
 	GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (int32, error)
 	GetLatestSessionByUser(ctx context.Context, userID int32) (BanchoSession, error)
 	GetScore(ctx context.Context, id int64) (Score, error)
@@ -48,7 +52,9 @@ type Querier interface {
 	HasRated(ctx context.Context, arg HasRatedParams) (bool, error)
 	IncrementBeatmapPlays(ctx context.Context, arg IncrementBeatmapPlaysParams) error
 	IncrementReplayViews(ctx context.Context, arg IncrementReplayViewsParams) error
+	InsertBanchoBestScore(ctx context.Context, arg InsertBanchoBestScoreParams) error
 	IsFriend(ctx context.Context, arg IsFriendParams) (bool, error)
+	ListBanchoBestScores(ctx context.Context, arg ListBanchoBestScoresParams) ([]BanchoBestScore, error)
 	ListBeatmapsByFilenames(ctx context.Context, filenames []string) ([]Beatmap, error)
 	ListBeatmapsBySetID(ctx context.Context, setID int32) ([]Beatmap, error)
 	ListChannels(ctx context.Context) ([]Channel, error)
@@ -69,6 +75,7 @@ type Querier interface {
 	ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error)
 	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
 	UpdateBeatmapStatus(ctx context.Context, arg UpdateBeatmapStatusParams) error
+	UpdateImpersonationUser(ctx context.Context, arg UpdateImpersonationUserParams) (User, error)
 	UpdateScoreStatus(ctx context.Context, arg UpdateScoreStatusParams) error
 	UpdateSessionMode(ctx context.Context, arg UpdateSessionModeParams) error
 	UpdateUserCountry(ctx context.Context, arg UpdateUserCountryParams) error
@@ -76,6 +83,7 @@ type Querier interface {
 	UpdateUserPrivileges(ctx context.Context, arg UpdateUserPrivilegesParams) error
 	UpdateUserSilenceEnd(ctx context.Context, arg UpdateUserSilenceEndParams) error
 	UpdateUserStats(ctx context.Context, arg UpdateUserStatsParams) error
+	UpsertBanchoUserStats(ctx context.Context, arg UpsertBanchoUserStatsParams) error
 	UpsertBeatmap(ctx context.Context, arg UpsertBeatmapParams) error
 	UpsertBeatmapset(ctx context.Context, arg UpsertBeatmapsetParams) error
 	UpsertRating(ctx context.Context, arg UpsertRatingParams) error

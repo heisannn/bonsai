@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,15 +19,6 @@ import (
 // mirrorTimeout bounds a beatmap metadata request so a slow mirror or API
 // cannot stall song select or score submission.
 const mirrorTimeout = 5 * time.Second
-
-// tokenRefreshMargin refreshes the OAuth2 access token before it expires.
-const tokenRefreshMargin = time.Minute
-
-type osuTokenCache struct {
-	mu      sync.Mutex
-	token   string
-	expires time.Time
-}
 
 // beatmapByMD5 looks a beatmap up locally, then on the mirror. It returns
 // pgx.ErrNoRows when neither knows the map.
@@ -57,9 +46,7 @@ func (s *Server) beatmapsetByID(ctx context.Context, id int32) (sqlc.Beatmapset,
 	return set, err
 }
 
-func (s *Server) useOfficialAPI() bool {
-	return s.cfg.OsuAPIClientID != "" && s.cfg.OsuAPIClientSecret != ""
-}
+func (s *Server) useOfficialAPI() bool { return s.official.Configured() }
 
 func (s *Server) fetchBeatmapByMD5(ctx context.Context, md5 string) (sqlc.Beatmap, error) {
 	if b, err := hex.DecodeString(md5); err != nil || len(b) != 16 {
@@ -143,7 +130,7 @@ func (s *Server) upsertBeatmapSet(ctx context.Context, set sqlc.UpsertBeatmapset
 // /beatmaps/lookup includes the parent beatmapset metadata without sibling
 // beatmaps, so it follows up with /beatmapsets/{id} to cache the whole set.
 func (s *Server) officialSet(ctx context.Context, path string) (sqlc.UpsertBeatmapsetParams, []sqlc.UpsertBeatmapParams, error) {
-	raw, err := s.officialGet(ctx, path)
+	raw, err := s.official.Get(ctx, path)
 	if err != nil {
 		return sqlc.UpsertBeatmapsetParams{}, nil, err
 	}
@@ -160,7 +147,7 @@ func (s *Server) officialSet(ctx context.Context, path string) (sqlc.UpsertBeatm
 			setID = p.orphan.SetID
 		}
 		if setID != 0 {
-			fullRaw, err := s.officialGet(ctx, fmt.Sprintf("/beatmapsets/%d", setID))
+			fullRaw, err := s.official.Get(ctx, fmt.Sprintf("/beatmapsets/%d", setID))
 			if err == nil {
 				if parent, err := parseMirrorPayload(fullRaw); err == nil && parent.set != nil {
 					p = mirrorPayload{set: parent.set, orphan: p.orphan}
@@ -174,107 +161,6 @@ func (s *Server) officialSet(ctx context.Context, path string) (sqlc.UpsertBeatm
 		return sqlc.UpsertBeatmapsetParams{}, nil, errors.New("beatmap lookup returned no set")
 	}
 	return p.set.rows(p.orphan)
-}
-
-func (s *Server) officialGet(ctx context.Context, path string) ([]byte, error) {
-	if s.cfg.OfficialOsuURL == "" {
-		return nil, errors.New("no official osu URL configured")
-	}
-	for attempt := range 2 {
-		token, err := s.osuAccessToken(ctx)
-		if err != nil {
-			return nil, err
-		}
-		raw, status, err := s.officialGetWithToken(ctx, path, token)
-		if err == nil {
-			return raw, nil
-		}
-		if status == http.StatusUnauthorized && attempt == 0 {
-			s.invalidateOsuToken(token)
-			continue
-		}
-		return nil, err
-	}
-	return nil, errors.New("official api unauthorized")
-}
-
-func (s *Server) officialGetWithToken(ctx context.Context, path, token string) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, mirrorTimeout)
-	defer cancel()
-	endpoint := strings.TrimRight(s.cfg.OfficialOsuURL, "/") + "/api/v2" + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "bonsai")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, resp.StatusCode, fmt.Errorf("status %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return body, resp.StatusCode, err
-}
-
-func (s *Server) invalidateOsuToken(token string) {
-	s.osuToken.mu.Lock()
-	defer s.osuToken.mu.Unlock()
-	if s.osuToken.token == token {
-		s.osuToken.token = ""
-		s.osuToken.expires = time.Time{}
-	}
-}
-
-func (s *Server) osuAccessToken(ctx context.Context) (string, error) {
-	s.osuToken.mu.Lock()
-	defer s.osuToken.mu.Unlock()
-
-	if s.osuToken.token != "" && s.now().Add(tokenRefreshMargin).Before(s.osuToken.expires) {
-		return s.osuToken.token, nil
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, mirrorTimeout)
-	defer cancel()
-	form := url.Values{
-		"client_id":     {s.cfg.OsuAPIClientID},
-		"client_secret": {s.cfg.OsuAPIClientSecret},
-		"grant_type":    {"client_credentials"},
-		"scope":         {"public"},
-	}
-	endpoint := strings.TrimRight(s.cfg.OfficialOsuURL, "/") + "/oauth/token"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "bonsai")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("oauth token status %d", resp.StatusCode)
-	}
-	var payload struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int64  `json:"expires_in"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
-		return "", err
-	}
-	if payload.AccessToken == "" {
-		return "", errors.New("oauth token response missing access_token")
-	}
-	s.osuToken.token = payload.AccessToken
-	s.osuToken.expires = s.now().Add(time.Duration(payload.ExpiresIn) * time.Second)
-	return s.osuToken.token, nil
 }
 
 // mirrorSet resolves path to a full set, following a bare beatmap to its set.

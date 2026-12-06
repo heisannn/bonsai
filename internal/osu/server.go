@@ -22,6 +22,8 @@ import (
 	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/impersonate"
+	"github.com/heisannn/bonsai/internal/officialosu"
 )
 
 // SessionTTL is how recently a bancho session must have been seen for the
@@ -35,23 +37,24 @@ type Server struct {
 	client   *http.Client
 	logger   *slog.Logger
 	cache    cache.Store
+	official *officialosu.Client
 	now      func() time.Time
-	osuToken osuTokenCache
 }
 
 var _ osuapi.ServerInterface = (*Server)(nil)
 
 // NewServer builds a Server. client is used for beatmap mirror requests;
 // nil means http.DefaultClient. store caches official leaderboards; nil
-// disables caching.
-func NewServer(q sqlc.Querier, cfg config.Config, client *http.Client, logger *slog.Logger, store cache.Store) *Server {
+// disables caching. official reads osu.ppy.sh; nil disables it.
+func NewServer(q sqlc.Querier, cfg config.Config, client *http.Client, logger *slog.Logger, store cache.Store,
+	official *officialosu.Client) *Server {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{q: q, cfg: cfg, client: client, logger: logger, cache: store, now: time.Now}
+	return &Server{q: q, cfg: cfg, client: client, logger: logger, cache: store, official: official, now: time.Now}
 }
 
 // Register mounts every osu.* route on e.
@@ -109,16 +112,27 @@ func decodeName(s string) string {
 	return s
 }
 
-// authenticatePlayer checks the name/password pair and that the player has a
-// live bancho session, which it returns. It returns errUnauthorized when any
-// check fails.
 func (s *Server) authenticatePlayer(ctx context.Context, username, passwordMD5 string) (sqlc.User, sqlc.BanchoSession, error) {
-	user, err := s.q.GetUserBySafeName(ctx, auth.SafeName(decodeName(username)))
+	safe := auth.SafeName(decodeName(username))
+	user, sess, err := s.authenticateBySafeName(ctx, safe, passwordMD5, false)
+	if errors.Is(err, errUnauthorized) && !strings.HasPrefix(safe, impersonate.Prefix) {
+		// osu! stable overwrites its username with the Bancho presence name
+		// after login, so impersonation requests arrive without the prefix.
+		return s.authenticateBySafeName(ctx, impersonate.Prefix+safe, passwordMD5, true)
+	}
+	return user, sess, err
+}
+
+func (s *Server) authenticateBySafeName(ctx context.Context, safe, passwordMD5 string, requireImpersonation bool) (sqlc.User, sqlc.BanchoSession, error) {
+	user, err := s.q.GetUserBySafeName(ctx, safe)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
 	if err != nil {
 		return sqlc.User{}, sqlc.BanchoSession{}, err
+	}
+	if requireImpersonation && user.BanchoUserID == nil {
+		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized
 	}
 	if !auth.VerifyPasswordMD5(passwordMD5, user.PwBcrypt) {
 		return sqlc.User{}, sqlc.BanchoSession{}, errUnauthorized

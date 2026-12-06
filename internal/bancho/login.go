@@ -18,6 +18,8 @@ import (
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/impersonate"
+	"github.com/heisannn/bonsai/internal/officialosu"
 )
 
 // wineAdapters is the adapter string osu! reports under Wine.
@@ -120,15 +122,22 @@ func resolveLocation(p banchoapi.PostBanchoParams, fallback string) (string, flo
 	return fallback, 0, 0
 }
 
-// loadStats reads the user's stats and global rank for mode; missing rows are zero.
-func (s *Server) loadStats(ctx context.Context, userID int32, mode uint8) (modeStats, error) {
+func (s *Server) incorrectCredentials() *loginError {
+	return &loginError{"incorrect-credentials",
+		concat(protocol.Notification(s.cfg.Domain+": Incorrect credentials"), protocol.UserID(-1))}
+}
+
+func (s *Server) loadStats(ctx context.Context, userID int32, mode uint8, impersonated bool) (modeStats, error) {
 	st, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: userID, Mode: int16(mode)})
 	if err != nil && !isNoRows(err) {
 		return modeStats{}, fmt.Errorf("get user stats: %w", err)
 	}
-	rank, err := s.q.GetGlobalRank(ctx, sqlc.GetGlobalRankParams{UserID: userID, Mode: int16(mode)})
-	if err != nil && !isNoRows(err) {
-		return modeStats{}, fmt.Errorf("get global rank: %w", err)
+	rank := st.BanchoRank
+	if !impersonated || mode >= 4 {
+		rank, err = s.q.GetGlobalRank(ctx, sqlc.GetGlobalRankParams{UserID: userID, Mode: int16(mode)})
+		if err != nil && !isNoRows(err) {
+			return modeStats{}, fmt.Errorf("get global rank: %w", err)
+		}
 	}
 	return modeStats{
 		RankedScore: st.RankedScore,
@@ -174,16 +183,32 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		return lerr.token, lerr.body, nil
 	}
 
-	incorrect := concat(protocol.Notification(s.cfg.Domain+": Incorrect credentials"), protocol.UserID(-1))
-	user, err := s.q.GetUserBySafeName(ctx, auth.SafeName(req.Username))
-	if isNoRows(err) {
-		return "incorrect-credentials", incorrect, nil
-	}
-	if err != nil {
-		return "", nil, fmt.Errorf("get user: %w", err)
-	}
-	if !auth.VerifyPasswordMD5(req.PasswordMD5, user.PwBcrypt) {
-		return "incorrect-credentials", incorrect, nil
+	incorrect := s.incorrectCredentials()
+	var (
+		user       sqlc.User
+		banchoUser *officialosu.User
+		err        error
+	)
+	if target, ok := impersonate.ParseUsername(req.Username); ok {
+		var lerr *loginError
+		user, banchoUser, lerr, err = s.impersonationUser(ctx, req, target)
+		if err != nil {
+			return "", nil, err
+		}
+		if lerr != nil {
+			return lerr.token, lerr.body, nil
+		}
+	} else {
+		user, err = s.q.GetUserBySafeName(ctx, auth.SafeName(req.Username))
+		if isNoRows(err) {
+			return incorrect.token, incorrect.body, nil
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("get user: %w", err)
+		}
+		if !auth.VerifyPasswordMD5(req.PasswordMD5, user.PwBcrypt) {
+			return incorrect.token, incorrect.body, nil
+		}
 	}
 	privs := auth.Privileges(user.Privileges)
 	isTourney := req.Stream == "tourney"
@@ -207,9 +232,16 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	if err := s.deleteSessions(ctx, stale); err != nil {
 		return "", nil, err
 	}
+	if banchoUser != nil {
+		if err := s.startImpersonation(ctx, user, req.PasswordMD5, banchoUser); err != nil {
+			return "", nil, err
+		}
+	}
 
 	country, lat, lon := resolveLocation(params, user.Country)
-	if strings.TrimSpace(user.Country) == "XX" && country != "XX" {
+	if banchoUser != nil && strings.TrimSpace(user.Country) != "XX" {
+		country = strings.ToUpper(strings.TrimSpace(user.Country))
+	} else if strings.TrimSpace(user.Country) == "XX" && country != "XX" {
 		if err := s.q.UpdateUserCountry(ctx, sqlc.UpdateUserCountryParams{ID: user.ID, Country: country}); err != nil {
 			return "", nil, fmt.Errorf("update country: %w", err)
 		}
@@ -229,7 +261,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		return "", nil, fmt.Errorf("create session: %w", err)
 	}
 
-	stats, err := s.loadStats(ctx, user.ID, 0)
+	stats, err := s.loadStats(ctx, user.ID, 0, user.BanchoUserID != nil)
 	if err != nil {
 		return "", nil, err
 	}
@@ -247,7 +279,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	p := &PlayerSession{
 		Token: token, UserID: user.ID, Name: user.Name, SafeName: user.SafeName, Privileges: privs,
 		UTCOffset: req.UTCOffset, Country: country, Latitude: lat, Longitude: lon,
-		Stats: stats, BlockNonFriendDMs: req.PMPrivate, IsTourney: isTourney,
+		Stats: stats, BlockNonFriendDMs: req.PMPrivate, IsTourney: isTourney, BanchoUserID: user.BanchoUserID,
 		Friends: make(map[int32]struct{}, len(friendIDs)), JoinedChannels: map[string]struct{}{},
 		LoginTime: now, LastSeen: now,
 	}

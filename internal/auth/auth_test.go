@@ -84,6 +84,8 @@ func TestValidateRegistration(t *testing.T) {
 			want: RegistrationErrors{Username: []string{MsgUsernameMixed}}},
 		{name: "disallowed", user: "Cookiezi", email: "a@b.co", pw: okPw,
 			want: RegistrationErrors{Username: []string{MsgUsernameBanned}}},
+		{name: "impersonation prefix", user: "Bancho_Heartz", email: "a@b.co", pw: okPw,
+			want: RegistrationErrors{Username: []string{MsgUsernameBanned}}},
 		{name: "taken", user: "someone", email: "a@b.co", pw: okPw, takenUser: true,
 			want: RegistrationErrors{Username: []string{MsgUsernameTaken}}},
 		{name: "taken ignored when shape invalid", user: "a", email: "a@b.co", pw: okPw, takenUser: true,

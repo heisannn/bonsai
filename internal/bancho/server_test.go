@@ -41,19 +41,21 @@ type fakeQuerier struct {
 
 	mu       sync.Mutex
 	users    map[int32]sqlc.User
-	stats    map[int32]sqlc.UserStat
+	stats    map[[2]int32]sqlc.UserStat // by (user, mode)
 	friends  map[int32][]int32
 	dms      []sqlc.DirectMessage
 	sessions map[uuid.UUID]sqlc.BanchoSession
 	touched  int
 
 	modeUpdates []sqlc.UpdateSessionModeParams
+
+	bancho banchoTables // impersonation tables; see impersonation_test.go
 }
 
 func newFakeQuerier() *fakeQuerier {
 	return &fakeQuerier{
 		users:    map[int32]sqlc.User{},
-		stats:    map[int32]sqlc.UserStat{},
+		stats:    map[[2]int32]sqlc.UserStat{},
 		friends:  map[int32][]int32{},
 		sessions: map[uuid.UUID]sqlc.BanchoSession{},
 	}
@@ -170,7 +172,7 @@ func (f *fakeQuerier) setPrivileges(id int32, privs auth.Privileges) {
 func (f *fakeQuerier) GetUserStats(_ context.Context, arg sqlc.GetUserStatsParams) (sqlc.UserStat, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s, ok := f.stats[arg.UserID]; ok && s.Mode == arg.Mode {
+	if s, ok := f.stats[[2]int32{arg.UserID, int32(arg.Mode)}]; ok {
 		return s, nil
 	}
 	return sqlc.UserStat{}, pgx.ErrNoRows
@@ -179,7 +181,7 @@ func (f *fakeQuerier) GetUserStats(_ context.Context, arg sqlc.GetUserStatsParam
 func (f *fakeQuerier) GetGlobalRank(_ context.Context, arg sqlc.GetGlobalRankParams) (int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if s, ok := f.stats[arg.UserID]; ok && s.Mode == arg.Mode && s.Pp > 0 {
+	if s, ok := f.stats[[2]int32{arg.UserID, int32(arg.Mode)}]; ok && s.Pp > 0 {
 		return 1, nil
 	}
 	return 0, nil
@@ -272,7 +274,7 @@ func newHarness(t *testing.T) *harness {
 	q.addUser(5, "Restricted", auth.PrivVerified, "XX")
 	q.addUser(7, "Referee", auth.PrivUnrestricted|auth.PrivVerified|auth.PrivSupporter, "KR")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := NewServer(q, config.Config{Domain: "example.test", WelcomeMessage: "hi!", MenuIconURL: "https://i", MenuIconOnclickURL: "https://o"}, logger)
+	srv := NewServer(q, config.Config{Domain: "example.test", WelcomeMessage: "hi!", MenuIconURL: "https://i", MenuIconOnclickURL: "https://o"}, logger, nil)
 	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	srv.now = clock.now
 	if err := srv.LoadChannels(context.Background()); err != nil {
@@ -447,7 +449,7 @@ func TestLoginWineAdapters(t *testing.T) {
 
 func TestLoginSuccessSequence(t *testing.T) {
 	h := newHarness(t)
-	h.q.stats[3] = sqlc.UserStat{UserID: 3, Mode: 0, RankedScore: 100, TotalScore: 200, Pp: 70000, Plays: 5, Accuracy: 98.5}
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Mode: 0, RankedScore: 100, TotalScore: 200, Pp: 70000, Plays: 5, Accuracy: 98.5}
 	token, fs := h.login("alice", nil)
 	if _, err := uuid.Parse(token); err != nil {
 		t.Fatalf("token = %q", token)
@@ -751,7 +753,7 @@ func TestChangeActionBroadcastsStats(t *testing.T) {
 	alice, bob := h.mustLogin("alice"), h.mustLogin("bob smith")
 	h.poll(alice)
 	h.q.mu.Lock()
-	h.q.stats[4] = sqlc.UserStat{UserID: 4, Mode: 1, Pp: 500, RankedScore: 42}
+	h.q.stats[[2]int32{4, 1}] = sqlc.UserStat{UserID: 4, Mode: 1, Pp: 500, RankedScore: 42}
 	h.q.mu.Unlock()
 
 	action := new(protocol.Writer).U8(2).String("Artist - Title").String("md5").U32(8).U8(1).I32(77)
@@ -878,7 +880,7 @@ func TestConcurrentPolls(t *testing.T) {
 
 func TestSweeperStopsOnShutdown(t *testing.T) {
 	q := newFakeQuerier()
-	s := NewServer(q, config.Default(), slog.New(slog.DiscardHandler))
+	s := NewServer(q, config.Default(), slog.New(slog.DiscardHandler), nil)
 	q.addUser(1, "idle", auth.PrivUnrestricted, "JP")
 	tok := uuid.New()
 	p := &PlayerSession{Token: tok, UserID: 1, LastSeen: time.Now().Add(-time.Hour)}
@@ -972,7 +974,7 @@ func TestRequestStatusUpdateReloadsStats(t *testing.T) {
 	h := newHarness(t)
 	alice := h.mustLogin("alice")
 	h.q.mu.Lock()
-	h.q.stats[3] = sqlc.UserStat{UserID: 3, Mode: 0, RankedScore: 5, Pp: 321}
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Mode: 0, RankedScore: 5, Pp: 321}
 	h.q.mu.Unlock()
 	got := find(h.poll(alice, clientPacket(protocol.PacketRequestStatusUpdate, nil)), protocol.ServerUserStats)
 	if len(got) != 1 {
@@ -1081,7 +1083,7 @@ func TestChangeActionRelaxStats(t *testing.T) {
 	h := newHarness(t)
 	alice := h.mustLogin("alice")
 	h.q.mu.Lock()
-	h.q.stats[3] = sqlc.UserStat{UserID: 3, Mode: 4, RankedScore: 9, Pp: 900}
+	h.q.stats[[2]int32{3, 4}] = sqlc.UserStat{UserID: 3, Mode: 4, RankedScore: 9, Pp: 900}
 	h.q.mu.Unlock()
 
 	got := find(h.poll(alice, changeAction(128, 0)), protocol.ServerUserStats)

@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/heisannn/bonsai/internal/impersonate"
 )
 
 // Privileges is the bitmask stored in users.privileges.
@@ -73,6 +75,11 @@ func MD5Hex(s string) string {
 // MD5 only.
 func HashPasswordPlain(plain string) (string, error) {
 	return hashMD5(MD5Hex(plain), bcrypt.DefaultCost)
+}
+
+// HashPasswordMD5 hashes a client-supplied password MD5 for storage.
+func HashPasswordMD5(md5Hex string) (string, error) {
+	return hashMD5(strings.ToLower(md5Hex), bcrypt.DefaultCost)
 }
 
 func hashMD5(md5Hex string, cost int) (string, error) {
@@ -171,7 +178,8 @@ func validateUsernameShape(username string) []string {
 		msgs = append(msgs, MsgUsernameMixed)
 	}
 	safe := SafeName(username)
-	if slices.ContainsFunc(DisallowedNames, func(n string) bool { return SafeName(n) == safe }) {
+	if strings.HasPrefix(safe, impersonate.Prefix) ||
+		slices.ContainsFunc(DisallowedNames, func(n string) bool { return SafeName(n) == safe }) {
 		msgs = append(msgs, MsgUsernameBanned)
 	}
 	return msgs
