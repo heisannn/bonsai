@@ -38,6 +38,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		"OFFICIAL_AVATARS_URL":         "https://a",
 		"OSU_API_CLIENT_ID":            "12345",
 		"OSU_API_CLIENT_SECRET":        "secret",
+		"OSU_SESSION_COOKIE":           "eyJpdiI6",
 		"REDIRECT_OSU_URLS":            "false",
 		"DISALLOW_INGAME_REGISTRATION": "1",
 		"SEASONAL_BGS":                 " https://a.png, ,https://b.png ",
@@ -53,13 +54,23 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		LogLevel: slog.LevelDebug, LogFormat: "text",
 		MirrorBeatmapURL: "https://m/api/v2", MirrorSearchURL: "https://m/search", MirrorDownloadURL: "https://m/d",
 		OfficialOsuURL: "https://o", OfficialBeatmapsURL: "https://b", OfficialAvatarsURL: "https://a",
-		OsuAPIClientID: "12345", OsuAPIClientSecret: "secret",
+		OsuAPIClientID: "12345", OsuAPIClientSecret: "secret", OsuSessionCookie: "eyJpdiI6",
 		RedirectOsuURLs: false, DisallowIngameRegistration: true,
 		SeasonalBGs: []string{"https://a.png", "https://b.png"},
 		MenuIconURL: "https://icon", MenuIconOnclickURL: "https://click", WelcomeMessage: "  hi  ",
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)
+	}
+}
+
+func TestLoadFromEnvSessionCookiePrefix(t *testing.T) {
+	c, err := LoadFromEnv(env(map[string]string{"OSU_SESSION_COOKIE": " osu_session=eyJpdiI6 "}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.OsuSessionCookie != "eyJpdiI6" {
+		t.Fatalf("OsuSessionCookie = %q", c.OsuSessionCookie)
 	}
 }
 

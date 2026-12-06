@@ -76,6 +76,7 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-json}
       OSU_API_CLIENT_ID: ${OSU_API_CLIENT_ID:-}
       OSU_API_CLIENT_SECRET: ${OSU_API_CLIENT_SECRET:-}
+      OSU_SESSION_COOKIE: ${OSU_SESSION_COOKIE:-}
     volumes:
       - bonsai_data:/data
 

@@ -17,8 +17,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1566,6 +1568,98 @@ func TestDirectSearchEmptyChildren(t *testing.T) {
 	expect(t, h.get("/web/osu-search.php?r=4&q=x&m=-1&p=0&"+authQuery("cookiezi")), http.StatusOK, "1")
 }
 
+func TestDirectSearchOfficial(t *testing.T) {
+	var (
+		gotQuery   url.Values
+		down       bool
+		cursor     = `"next"`
+		mirrorHits int
+	)
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer mirror.Close()
+	official := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" {
+			fmt.Fprint(w, `{"token_type":"Bearer","expires_in":86400,"access_token":"tok"}`)
+			return
+		}
+		if r.URL.Path != "/api/v2/beatmapsets/search" {
+			t.Errorf("unexpected official request %s", r.URL.RequestURI())
+		}
+		gotQuery = r.URL.Query()
+		if down {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `{"beatmapsets":[
+		  {"id":39804,"artist":"x|i","title":"FREEDOM DiVE","creator":"Nakagawa-Kanon","ranked":1,"status":"ranked",
+		   "last_updated":"2014-05-18T15:41:48+00:00","video":false,"beatmaps":[
+		     {"difficulty_rating":7.04,"version":"FOUR|DIMENSIONS","cs":4,"accuracy":8,"ar":9,"drain":6,"mode_int":0},
+		     {"difficulty_rating":4.2,"version":"Normal","cs":4,"accuracy":5,"ar":6,"drain":5.5,"mode_int":0}]},
+		  {"id":2,"artist":"a","title":"b","creator":"c","status":"graveyard","last_updated":"2020-01-01T00:00:00+00:00",
+		   "video":true,"beatmaps":[{"difficulty_rating":1,"version":"Easy","cs":2,"accuracy":3,"ar":4,"drain":5,"mode_int":1}]},
+		  {"id":3,"artist":"a","title":"b","creator":"c","ranked":4,"status":"loved","last_updated":"","video":false,"beatmaps":[]}
+		],"cursor_string":%s}`, cursor)
+	}))
+	defer official.Close()
+	h := newHarness(t, func(c *config.Config) {
+		c.OfficialOsuURL = official.URL
+		c.OsuAPIClientID = "42"
+		c.OsuAPIClientSecret = "top-secret"
+		c.MirrorSearchURL = mirror.URL
+	})
+	search := func(query string) *httptest.ResponseRecorder {
+		return h.get("/web/osu-search.php?" + query + "&" + authQuery("cookiezi"))
+	}
+
+	sets := "39804.osz|xIi|FREEDOM DiVE|Nakagawa-Kanon|1|10.0|2014-05-18T15:41:48+00:00|39804|0|0|0|0|0|" +
+		"[4.20⭐] Normal {cs: 4 / od: 5 / ar: 6 / hp: 5.5}@0,[7.04⭐] FOURIDIMENSIONS {cs: 4 / od: 8 / ar: 9 / hp: 6}@0\n" +
+		"2.osz|a|b|c|-2|10.0|2020-01-01T00:00:00+00:00|2|0|1|0|0|0|[1.00⭐] Easy {cs: 2 / od: 3 / ar: 4 / hp: 5}@1"
+	expect(t, search("r=0&q=FREEDOM+DiVE&m=-1&p=2"), http.StatusOK, "101\n"+sets)
+	want := url.Values{"nsfw": {"true"}, "q": {"FREEDOM DiVE"}, "s": {"ranked"}, "page": {"3"}}
+	if !reflect.DeepEqual(gotQuery, want) {
+		t.Fatalf("query = %v, want %v", gotQuery, want)
+	}
+
+	search("r=4&q=x&m=-1&p=-1")
+	if gotQuery.Get("page") != "1" {
+		t.Fatalf("negative page: query = %v", gotQuery)
+	}
+
+	for r, s := range map[int]string{0: "ranked", 2: "pending", 3: "qualified", 4: "any", 5: "graveyard", 7: "ranked", 8: "loved"} {
+		search(fmt.Sprintf("r=%d&q=x&m=-1&p=0", r))
+		if gotQuery.Get("s") != s {
+			t.Errorf("r=%d: s = %q, want %q", r, gotQuery.Get("s"), s)
+		}
+	}
+	for m := range 4 {
+		search(fmt.Sprintf("r=4&q=x&m=%d&p=0", m))
+		if gotQuery.Get("m") != strconv.Itoa(m) || gotQuery.Get("page") != "1" {
+			t.Errorf("m=%d: query %v", m, gotQuery)
+		}
+	}
+	for q, sort := range map[string]string{"Newest": "", "Top%2BRated": "rating_desc", "Most%2BPlayed": "plays_desc"} {
+		search("r=4&q=" + q + "&m=-1&p=0")
+		if gotQuery.Has("q") || gotQuery.Get("sort") != sort || gotQuery.Has("sort") != (sort != "") {
+			t.Errorf("q=%s: query %v", q, gotQuery)
+		}
+	}
+
+	cursor = "null"
+	expect(t, search("r=4&q=x&m=-1&p=0"), http.StatusOK, "3\n"+sets)
+	cursor = `""`
+	expect(t, search("r=4&q=x&m=-1&p=0"), http.StatusOK, "3\n"+sets)
+
+	down = true
+	expect(t, search("r=4&q=x&m=-1&p=0"), http.StatusOK, "-1\nFailed to retrieve data from osu!.")
+	if mirrorHits != 0 {
+		t.Fatalf("mirrorHits = %d, want 0", mirrorHits)
+	}
+	expect(t, h.get("/web/osu-search.php?r=4&q=x&m=-1&p=0&u=cookiezi&h="+auth.MD5Hex("x")), http.StatusUnauthorized, "")
+}
+
 // Finding 12: grades are reported for the player's selected mode.
 func TestGetBeatmapInfoUsesSessionMode(t *testing.T) {
 	h := newHarness(t)
@@ -1696,4 +1790,145 @@ func TestGetScoresOfficialCacheFailures(t *testing.T) {
 			t.Fatalf("calls = %v, sets = %d, data = %v", got, store.sets, store.data)
 		}
 	})
+}
+
+func TestDownloadBeatmapsetOfficial(t *testing.T) {
+	const cdn = "https://bm.ppy.sh/39804.osz?signature=abc"
+	var (
+		mirrorHits, officialHits int
+		status                   int
+		location                 string
+		gotReq                   *http.Request
+	)
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { mirrorHits++ }))
+	defer mirror.Close()
+	official := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits++
+		gotReq = r
+		if location != "" {
+			w.Header().Set("Location", location)
+		}
+		w.WriteHeader(status)
+	}))
+	defer official.Close()
+	h := newHarness(t, func(c *config.Config) {
+		c.OsuSessionCookie = "sess"
+		c.OfficialOsuURL = official.URL
+		c.MirrorDownloadURL = mirror.URL + "/d"
+	})
+
+	for _, tc := range []struct {
+		name, path, wantQuery string
+		status                int
+		location              string
+		wantCode              int
+		wantLocation          string
+	}{
+		{"with video", "/d/39804", "", http.StatusFound, cdn, http.StatusFound, cdn},
+		{"no video", "/d/39804n", "noVideo=1", http.StatusFound, cdn, http.StatusFound, cdn},
+		{"not found", "/d/39804", "", http.StatusNotFound, "", http.StatusNotFound, ""},
+		{"rate limited", "/d/39804", "", http.StatusTooManyRequests, "", http.StatusTooManyRequests, ""},
+		{"expired session", "/d/39804", "", http.StatusFound, official.URL + "/beatmapsets/39804", http.StatusBadGateway, ""},
+		{"home redirect", "/d/39804", "", http.StatusFound, official.URL + "/home", http.StatusBadGateway, ""},
+		{"non-http scheme", "/d/39804", "", http.StatusFound, "ftp://bm.ppy.sh/39804.osz", http.StatusBadGateway, ""},
+		{"relative location", "/d/39804", "", http.StatusFound, "/files/39804.osz", http.StatusBadGateway, ""},
+		{"unauthorized", "/d/39804", "", http.StatusUnauthorized, "", http.StatusBadGateway, ""},
+		{"server error", "/d/39804", "", http.StatusInternalServerError, "", http.StatusBadGateway, ""},
+	} {
+		status, location, gotReq = tc.status, tc.location, nil
+		rec := h.get(tc.path)
+		if rec.Code != tc.wantCode || rec.Header().Get("Location") != tc.wantLocation {
+			t.Errorf("%s: got %d %q, want %d %q", tc.name, rec.Code, rec.Header().Get("Location"), tc.wantCode, tc.wantLocation)
+		}
+		if gotReq == nil {
+			t.Errorf("%s: osu-web was not called", tc.name)
+			continue
+		}
+		if gotReq.URL.Path != "/beatmapsets/39804/download" || gotReq.URL.RawQuery != tc.wantQuery {
+			t.Errorf("%s: requested %s", tc.name, gotReq.URL.RequestURI())
+		}
+		if ck, err := gotReq.Cookie("osu_session"); err != nil || ck.Value != "sess" {
+			t.Errorf("%s: osu_session cookie = %v, %v", tc.name, ck, err)
+		}
+		if ref := gotReq.Header.Get("Referer"); ref != official.URL+"/beatmapsets/39804" {
+			t.Errorf("%s: Referer = %q", tc.name, ref)
+		}
+	}
+
+	officialHits = 0
+	for _, path := range []string{"/d/abc", "/d/0", "/d/n"} {
+		if rec := h.get(path); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: got %d, want 404", path, rec.Code)
+		}
+	}
+	if officialHits != 0 || mirrorHits != 0 {
+		t.Errorf("officialHits = %d, mirrorHits = %d, want 0", officialHits, mirrorHits)
+	}
+}
+
+func TestDownloadBeatmapsetOfficialCached(t *testing.T) {
+	const (
+		cdnVideo   = "https://bm.ppy.sh/39804.osz?signature=vid"
+		cdnNoVideo = "https://bm.ppy.sh/39804.osz?signature=novid"
+	)
+	var hits int
+	status := http.StatusFound
+	official := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if status != http.StatusFound {
+			w.WriteHeader(status)
+			return
+		}
+		loc := cdnVideo
+		if r.URL.Query().Get("noVideo") == "1" {
+			loc = cdnNoVideo
+		}
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer official.Close()
+
+	store := newFakeStore()
+	h := newHarnessWithClient(t, store, nil, func(c *config.Config) {
+		c.OsuSessionCookie = "sess"
+		c.OfficialOsuURL = official.URL
+	})
+
+	rec := h.get("/d/39804")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdnVideo || hits != 1 {
+		t.Fatalf("first: %d %q hits=%d", rec.Code, rec.Header().Get("Location"), hits)
+	}
+	const keyVideo = officialDownloadCachePrefix + "39804:false"
+	if string(store.data[keyVideo]) != cdnVideo || store.ttls[keyVideo] != officialDownloadTTL {
+		t.Fatalf("cached %q ttl %v", store.data[keyVideo], store.ttls[keyVideo])
+	}
+
+	// Second hit serves from cache without calling osu-web.
+	rec = h.get("/d/39804")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdnVideo || hits != 1 {
+		t.Fatalf("cached hit: %d %q hits=%d", rec.Code, rec.Header().Get("Location"), hits)
+	}
+
+	// noVideo uses a distinct cache key.
+	rec = h.get("/d/39804n")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdnNoVideo || hits != 2 {
+		t.Fatalf("noVideo: %d %q hits=%d", rec.Code, rec.Header().Get("Location"), hits)
+	}
+
+	// Errors are not cached.
+	status = http.StatusTooManyRequests
+	if rec := h.get("/d/99999"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("error: %d", rec.Code)
+	}
+	if _, ok := store.data[officialDownloadCachePrefix+"99999:false"]; ok {
+		t.Fatal("error response was cached")
+	}
+
+	// Corrupt cache entry falls through to osu-web.
+	status = http.StatusFound
+	store.data[keyVideo] = []byte("/relative")
+	rec = h.get("/d/39804")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdnVideo || hits != 4 {
+		t.Fatalf("corrupt fallback: %d %q hits=%d", rec.Code, rec.Header().Get("Location"), hits)
+	}
 }

@@ -220,7 +220,14 @@ downloadBeatmapset:
       **認証:** なし
 
       - `map_set_id` の末尾が `n` なら「動画なし」です。
-      - 転送先は `{MIRROR_DOWNLOAD_ENDPOINT}/{set_id}?n={0 または 1}` です。
+      - `OSU_SESSION_COOKIE`（公式 osu! の `osu_session` Cookie）を設定すると、bonsai は
+        `{OFFICIAL_OSU_URL}/beatmapsets/{set_id}/download`（動画なしなら `?noVideo=1`）を Cookie と
+        `Referer: {OFFICIAL_OSU_URL}/beatmapsets/{set_id}` 付きで取得し、返ってきた署名付きダウンロード URL へ 302 で転送します。
+        署名付き URL は期限切れになるため 301 ではありません。
+        - `set_id` が正の整数でなければ 404 を返します。
+        - 公式が 404 なら 404、429 なら 429 を返します。
+        - それ以外の失敗（Cookie 切れで譜面ページへ戻された場合を含む）は 502 を返し、譜面ミラーへは転送しません。
+      - `OSU_SESSION_COOKIE` が未設定なら、転送先は `{MIRROR_DOWNLOAD_URL}/{set_id}?n={0 または 1}` です（301）。
         **`n=1` が動画あり、`n=0` が動画なし** という向きなので注意してください。
     parameters:
       - name: map_set_id
@@ -255,6 +262,20 @@ downloadBeatmapset:
               noVideo:
                 summary: '`/d/39804n`（動画なし）'
                 value: https://api.nerinyan.moe/d/39804?n=0
+      '302':
+        description: '`OSU_SESSION_COOKIE` 設定時、公式 osu! の署名付きダウンロード URL へ転送します（本文は空）'
+        headers:
+          Location:
+            description: 公式 osu! が返した署名付きダウンロード URL
+            schema:
+              type: string
+              format: uri
+      '404':
+        description: '`OSU_SESSION_COOKIE` 設定時、`set_id` が不正か公式 osu! に譜面セットがありません'
+      '429':
+        description: '`OSU_SESSION_COOKIE` 設定時、公式 osu! にレート制限されました'
+      '502':
+        description: '`OSU_SESSION_COOKIE` 設定時、公式 osu! からダウンロード URL を得られませんでした（Cookie 切れなど）'
 
 # /difficulty-rating
 difficultyRating:

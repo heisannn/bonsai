@@ -27,6 +27,7 @@ type Config struct {
 	OfficialAvatarsURL  string // OFFICIAL_AVATARS_URL
 	OsuAPIClientID      string // OSU_API_CLIENT_ID
 	OsuAPIClientSecret  string // OSU_API_CLIENT_SECRET
+	OsuSessionCookie    string // OSU_SESSION_COOKIE
 	RedirectOsuURLs     bool   // REDIRECT_OSU_URLS
 
 	DisallowIngameRegistration bool // DISALLOW_INGAME_REGISTRATION
@@ -107,6 +108,8 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	str("OFFICIAL_AVATARS_URL", &c.OfficialAvatarsURL)
 	str("OSU_API_CLIENT_ID", &c.OsuAPIClientID)
 	str("OSU_API_CLIENT_SECRET", &c.OsuAPIClientSecret)
+	str("OSU_SESSION_COOKIE", &c.OsuSessionCookie)
+	c.OsuSessionCookie = strings.TrimPrefix(c.OsuSessionCookie, "osu_session=")
 	boolean("REDIRECT_OSU_URLS", &c.RedirectOsuURLs)
 	boolean("DISALLOW_INGAME_REGISTRATION", &c.DisallowIngameRegistration)
 	for _, bg := range strings.Split(getenv("SEASONAL_BGS"), ",") {

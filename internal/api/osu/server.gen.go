@@ -599,27 +599,29 @@ type DirectSearchParams struct {
 
 	// R osu!direct のランク状態フィルタ
 	//
-	// | `r` | 意味 | ミラーに送るステータス |
-	// |---|---|---|
-	// | 0 | Ranked | 1 |
-	// | 2 | Pending | 0 |
-	// | 3 | Qualified | 3 |
-	// | 4 | すべて | フィルタなし |
-	// | 5 | Graveyard | 0（Pending 扱い） |
-	// | 7 | プレイ済み | 1（Ranked 扱い） |
-	// | 8 | Loved | 4 |
+	// | `r` | 意味 | 公式 API に送る `s` | ミラーに送るステータス |
+	// |---|---|---|---|
+	// | 0 | Ranked | `ranked` | 1 |
+	// | 2 | Pending | `pending` | 0 |
+	// | 3 | Qualified | `qualified` | 3 |
+	// | 4 | すべて | `any` | フィルタなし |
+	// | 5 | Graveyard | `graveyard` | 0（Pending 扱い） |
+	// | 7 | プレイ済み | `ranked`（Ranked 扱い） | 1（Ranked 扱い） |
+	// | 8 | Loved | `loved` | 4 |
 	//
 	// 1 と 6 は対応する値が無く、bancho.py では 500 になります。
 	R int `form:"r" json:"r"`
 
 	// Q 検索語。URL デコード後の値が `Newest`・`Top+Rated`・`Most+Played`（`+` を含む文字列そのもの）のときは、
-	// 特別な並び替えとして扱い、ミラーに検索語を送りません。
+	// 特別な並び替えとして扱い、検索語を送りません。公式 API には `Top+Rated` は `sort=rating_desc`、
+	// `Most+Played` は `sort=plays_desc` を送ります。`Newest` は並び替えを指定しません（公式 API の既定の並び順）。
 	Q string `form:"q" json:"q"`
 
-	// M ゲームモード。`-1` はすべてのモードです。
+	// M ゲームモード。`-1` はすべてのモードで、公式 API・ミラーともにモードを送りません。
 	M int `form:"m" json:"m"`
 
-	// P ページ番号（0 始まり）。1 ページは 100 件で、offset は `p × 100` です。
+	// P ページ番号（0 始まり）。公式 API には `page=p + 1`（1 始まり、1 ページ 50 件）を送ります。
+	// ミラーでは 1 ページ 100 件で、offset は `p × 100` です。
 	P int `form:"p" json:"p"`
 }
 

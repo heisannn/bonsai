@@ -5,14 +5,20 @@ directSearch:
     operationId: directSearch
     summary: osu!direct で譜面を検索する
     description: |
-      osu!direct の検索です。bancho.py は検索処理を譜面ミラー（`MIRROR_SEARCH_ENDPOINT`）に中継し、結果を osu!direct の形式に変換して返します。
+      osu!direct の検索です。公式 osu! API の client credentials（`OSU_API_CLIENT_ID`・`OSU_API_CLIENT_SECRET`）が設定されているときは、
+      公式 Bancho の osu! API v2 `GET /api/v2/beatmapsets/search` で検索します。設定されていないときだけ、譜面ミラー（`MIRROR_SEARCH_URL`）に中継します。
+      どちらの結果も osu!direct の形式に変換して返します。
+
+      公式 API が設定されているときに公式 API が失敗しても、ミラーには切り替えません（譜面情報の取得と同じ扱いです）。
 
       **認証:** クエリの `u` + `h`
 
       **成功時の形式**
 
-      1 行目は件数です。ミラーの結果がちょうど 100 件のときは **`101`** を返します。こうするとクライアントは次のページがあると判断します。
-      - この件数は、後で「難易度の情報が無い」として省いたセットも **含めた** ミラーの結果の件数です。そのため、2 行目以降の行数と一致しないことがあります。
+      1 行目は件数です。次のページがあるときは **`101`** を返します。こうするとクライアントは次のページがあると判断します。
+      - 公式 API: レスポンスの `cursor_string` が空でないとき、次のページがあると判断します。
+      - ミラー: 結果がちょうど 100 件のとき、次のページがあると判断します。
+      - この件数は、後で「難易度の情報が無い」として省いたセットも **含めた** 検索結果の件数です。そのため、2 行目以降の行数と一致しないことがあります。
       - 結果が 0 件のときは、本文は `0` の 1 行だけです。
 
       2 行目以降は 1 譜面セット 1 行です。
@@ -21,7 +27,7 @@ directSearch:
       {SetID}.osz|{Artist}|{Title}|{Creator}|{RankedStatus}|10.0|{LastUpdate}|{SetID}|0|{HasVideo}|0|0|0|{diffs}
       ```
 
-      - `RankedStatus`: ミラーが返した osu!api のステータスをそのまま入れます。
+      - `RankedStatus`: osu!api のステータスをそのまま入れます。公式 API では譜面セットの `ranked`（無ければ `status`）です。
       - `10.0`: 評価値（固定値）
       - `HasVideo`: `0` または `1`
       - 0 の列は、順に threadid, has_story, filesize, filesize_novid です（has_video の前の 0 が threadid）。
@@ -42,15 +48,15 @@ directSearch:
         description: |
           osu!direct のランク状態フィルタ
 
-          | `r` | 意味 | ミラーに送るステータス |
-          |---|---|---|
-          | 0 | Ranked | 1 |
-          | 2 | Pending | 0 |
-          | 3 | Qualified | 3 |
-          | 4 | すべて | フィルタなし |
-          | 5 | Graveyard | 0（Pending 扱い） |
-          | 7 | プレイ済み | 1（Ranked 扱い） |
-          | 8 | Loved | 4 |
+          | `r` | 意味 | 公式 API に送る `s` | ミラーに送るステータス |
+          |---|---|---|---|
+          | 0 | Ranked | `ranked` | 1 |
+          | 2 | Pending | `pending` | 0 |
+          | 3 | Qualified | `qualified` | 3 |
+          | 4 | すべて | `any` | フィルタなし |
+          | 5 | Graveyard | `graveyard` | 0（Pending 扱い） |
+          | 7 | プレイ済み | `ranked`（Ranked 扱い） | 1（Ranked 扱い） |
+          | 8 | Loved | `loved` | 4 |
 
           1 と 6 は対応する値が無く、bancho.py では 500 になります。
         schema:
@@ -63,14 +69,15 @@ directSearch:
         required: true
         description: |
           検索語。URL デコード後の値が `Newest`・`Top+Rated`・`Most+Played`（`+` を含む文字列そのもの）のときは、
-          特別な並び替えとして扱い、ミラーに検索語を送りません。
+          特別な並び替えとして扱い、検索語を送りません。公式 API には `Top+Rated` は `sort=rating_desc`、
+          `Most+Played` は `sort=plays_desc` を送ります。`Newest` は並び替えを指定しません（公式 API の既定の並び順）。
         schema:
           type: string
         example: FREEDOM DiVE
       - name: m
         in: query
         required: true
-        description: ゲームモード。`-1` はすべてのモードです。
+        description: ゲームモード。`-1` はすべてのモードで、公式 API・ミラーともにモードを送りません。
         schema:
           type: integer
           minimum: -1
@@ -79,13 +86,15 @@ directSearch:
       - name: p
         in: query
         required: true
-        description: ページ番号（0 始まり）。1 ページは 100 件で、offset は `p × 100` です。
+        description: |
+          ページ番号（0 始まり）。公式 API には `page=p + 1`（1 始まり、1 ページ 50 件）を送ります。
+          ミラーでは 1 ページ 100 件で、offset は `p × 100` です。
         schema:
           type: integer
         example: 0
     responses:
       '200':
-        description: 検索結果、またはミラーのエラー
+        description: 検索結果、または公式 API・ミラーのエラー
         content:
           text/plain:
             schema:
@@ -97,6 +106,9 @@ directSearch:
               noResults:
                 summary: 0 件
                 value: '0'
+              officialError:
+                summary: 公式 API の呼び出しに失敗した
+                value: "-1\nFailed to retrieve data from osu!."
               mirrorError:
                 summary: ミラーが 200 以外を返した
                 value: "-1\nFailed to retrieve data from the beatmap mirror."
