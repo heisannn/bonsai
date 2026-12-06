@@ -2,10 +2,18 @@ package osu
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"time"
+
+	"github.com/labstack/echo/v5"
 
 	"github.com/heisannn/bonsai/internal/officialosu"
 )
@@ -34,6 +42,7 @@ type officialScore struct {
 	Score      int64      `json:"score"`
 	MaxCombo   int32      `json:"max_combo"`
 	Perfect    bool       `json:"perfect"`
+	Replay     bool       `json:"replay"`
 	Mods       []string   `json:"mods"`
 	CreatedAt  mirrorTime `json:"created_at"`
 	Statistics struct {
@@ -68,8 +77,7 @@ func parseOfficialScores(raw []byte) ([]leaderboardEntry, error) {
 			ID: sc.ID, UserID: sc.UserID, UserName: name, Value: sc.Score, MaxCombo: sc.MaxCombo,
 			N50: st.N50, N100: st.N100, N300: st.N300, Nmiss: st.Nmiss, Nkatu: st.Nkatu, Ngeki: st.Ngeki,
 			Perfect: sc.Perfect, Mods: officialosu.AcronymsToMods(sc.Mods), PlayedAt: time.Time(sc.CreatedAt),
-			// Official replays are not on local disk, so the client must not ask for them.
-			HasReplay: false,
+			HasReplay: sc.Replay,
 		})
 	}
 	return entries, nil
@@ -126,4 +134,109 @@ func (s *Server) cachedOfficialLeaderboard(ctx context.Context, key string) ([]l
 		return nil, false
 	}
 	return entries, true
+}
+
+const (
+	osrModeVersionSize   = 1 + 4
+	osrHeaderStringCount = 3
+	osrScoreStatsSize    = 6*2 + 4 + 2 + 1 + 4
+	osrTimestampSize     = 8
+)
+
+var errBadOSR = errors.New("osr: malformed replay file")
+
+// extractOSRReplayData returns the LZMA-compressed replay frames of an .osr
+// file: osu-getreplay.php serves only these, without the .osr header.
+func extractOSRReplayData(raw []byte) ([]byte, error) {
+	pos := 0
+	skip := func(n int) bool {
+		if n < 0 || n > len(raw)-pos {
+			return false
+		}
+		pos += n
+		return true
+	}
+	skipString := func() bool {
+		if pos >= len(raw) {
+			return false
+		}
+		tag := raw[pos]
+		pos++
+		switch tag {
+		case 0x00:
+			return true
+		case 0x0b:
+			n, read := binary.Uvarint(raw[pos:])
+			if read <= 0 || n > uint64(len(raw)) {
+				return false
+			}
+			pos += read
+			return skip(int(n))
+		default:
+			return false
+		}
+	}
+	if !skip(osrModeVersionSize) {
+		return nil, errBadOSR
+	}
+	for range osrHeaderStringCount {
+		if !skipString() {
+			return nil, errBadOSR
+		}
+	}
+	if !skip(osrScoreStatsSize) {
+		return nil, errBadOSR
+	}
+	if !skipString() {
+		return nil, errBadOSR
+	}
+	if !skip(osrTimestampSize) || len(raw)-pos < 4 {
+		return nil, errBadOSR
+	}
+	n := int64(int32(binary.LittleEndian.Uint32(raw[pos:])))
+	pos += 4
+	if n <= 0 || n > int64(len(raw)-pos) {
+		return nil, errBadOSR
+	}
+	return raw[pos : pos+int(n)], nil
+}
+
+func (s *Server) officialReplayDir() string {
+	return filepath.Join(s.cfg.DataDir, "replays", "official")
+}
+
+func (s *Server) getOfficialReplay(c *echo.Context, mode int16, scoreID int64) error {
+	if !s.useOfficialAPI() || scoreID <= 0 {
+		return c.NoContent(http.StatusNotFound)
+	}
+	modeName, ok := officialosu.ModeName(mode)
+	if !ok {
+		return c.NoContent(http.StatusNotFound)
+	}
+	name := modeName + "_" + strconv.FormatInt(scoreID, 10) + ".osr"
+	if root, err := os.OpenRoot(s.officialReplayDir()); err == nil {
+		data, err := root.ReadFile(name)
+		root.Close()
+		if err == nil && len(data) > 0 {
+			return c.Blob(http.StatusOK, "application/octet-stream", data)
+		}
+	}
+
+	osr, err := s.official.GetScoreReplay(c.Request().Context(), modeName, scoreID)
+	if errors.Is(err, officialosu.ErrNotFound) {
+		return c.NoContent(http.StatusNotFound)
+	}
+	if err != nil {
+		s.logger.Warn("official replay download failed", "mode", modeName, "score_id", scoreID, "err", err)
+		return c.NoContent(http.StatusNotFound)
+	}
+	frames, err := extractOSRReplayData(osr)
+	if err != nil {
+		s.logger.Warn("official replay invalid", "mode", modeName, "score_id", scoreID, "err", err)
+		return c.NoContent(http.StatusNotFound)
+	}
+	if err := writeFileAtomic(s.officialReplayDir(), name, frames); err != nil {
+		s.logger.Warn("caching official replay failed", "mode", modeName, "score_id", scoreID, "err", err)
+	}
+	return c.Blob(http.StatusOK, "application/octet-stream", frames)
 }

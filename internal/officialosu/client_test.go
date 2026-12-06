@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -77,6 +78,9 @@ func (f *fakeBancho) serve(w http.ResponseWriter, r *http.Request) {
 			"perfect":true,"mods":["HD","NC"],"rank":"SH","created_at":"2024-01-02T03:04:05Z",
 			"statistics":{"count_300":700,"count_100":3,"count_50":0,"count_miss":0,"count_katu":null,"count_geki":1},
 			"beatmap":{"id":55,"checksum":"0123456789abcdef0123456789abcdef"}}]`)
+	case r.URL.Path == "/api/v2/scores/taiko/9001/download":
+		w.Header().Set("Content-Type", "application/x-osu-replay")
+		w.Write([]byte("\x01osr\x00bytes"))
 	case r.URL.Path == "/api/v2/rankings/osu/performance":
 		page, err := strconv.Atoi(r.URL.Query().Get("cursor[page]"))
 		if err != nil || page < 1 || page > rankingLastPage {
@@ -283,5 +287,25 @@ func TestRankForPPError(t *testing.T) {
 	c := New(config.Config{}, nil, nil, nil)
 	if _, err := c.RankForPP(context.Background(), "osu", 100, 50, 10); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestGetScoreReplay(t *testing.T) {
+	f := newFakeBancho(t)
+	c := newTestClient(f, nil)
+	ctx := context.Background()
+	raw, err := c.GetScoreReplay(ctx, "taiko", 9001)
+	if err != nil || string(raw) != "\x01osr\x00bytes" {
+		t.Fatalf("replay = %q, %v", raw, err)
+	}
+	if _, err := c.GetScoreReplay(ctx, "osu", 404); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing replay err = %v", err)
+	}
+	want := []string{"/api/v2/scores/taiko/9001/download", "/api/v2/scores/osu/404/download"}
+	if got := f.takeCalls(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v", got)
+	}
+	if len(f.writes) != 0 {
+		t.Fatalf("writes = %v", f.writes)
 	}
 }

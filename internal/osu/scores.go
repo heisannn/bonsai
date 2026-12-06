@@ -49,7 +49,7 @@ func (s *Server) GetReplay(c *echo.Context, params osuapi.GetReplayParams) error
 	ctx := c.Request().Context()
 	sc, err := s.q.GetScore(ctx, params.C)
 	if isNotFound(err) {
-		return c.NoContent(http.StatusNotFound)
+		return s.getOfficialReplay(c, int16(params.M), params.C)
 	}
 	if err != nil {
 		return err

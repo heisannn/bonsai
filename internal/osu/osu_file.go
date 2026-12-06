@@ -77,15 +77,19 @@ func (s *Server) downloadOsuFile(ctx context.Context, id int32) ([]byte, error) 
 }
 
 func (s *Server) cacheOsuFile(name string, data []byte) error {
-	if err := os.MkdirAll(s.osuFileDir(), 0o755); err != nil {
+	return writeFileAtomic(s.osuFileDir(), name, data)
+}
+
+func writeFileAtomic(dir, name string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(s.osuFileDir())
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	tmp, err := os.CreateTemp(s.osuFileDir(), name+".*.tmp")
+	tmp, err := os.CreateTemp(dir, name+".*.tmp")
 	if err != nil {
 		return err
 	}

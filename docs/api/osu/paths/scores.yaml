@@ -248,6 +248,7 @@ getReplay:
       - スコアが無い、リプレイファイルが無い、閲覧できない（制限されたユーザーのリプレイなど）場合は 404 です。
       - 他人のリプレイなら、そのスコアのリプレイ閲覧数を加算します。
       - 本文は、スコア送信時に保存した **生のリプレイデータ（LZMA 圧縮のフレーム列）** です。完全な `.osr` のヘッダは付きません。
+      - `OSU_API_CLIENT_ID` 設定時、ローカルに無いスコア ID は公式 Bancho のスコアとみなし、osu! API v2（`/scores/{mode}/{id}/download`）から `.osr` を取得してフレーム列だけを返します。取得したフレーム列は `DATA_DIR/replays/official/` にキャッシュし、リプレイ閲覧数は加算しません。取得できない場合は 404 です。
     parameters:
       - $ref: '../components/parameters.yaml#/UsernameU'
       - $ref: '../components/parameters.yaml#/PasswordMd5H'

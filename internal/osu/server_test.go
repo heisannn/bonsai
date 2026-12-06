@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1303,14 +1304,16 @@ func TestBeatmapOfficialAPICache(t *testing.T) {
 // and records every scores request URI.
 type officialScoresServer struct {
 	*httptest.Server
-	mu     sync.Mutex
-	calls  []string
-	status int
-	body   string
+	mu           sync.Mutex
+	calls        []string
+	status       int
+	body         string
+	replays      map[string][]byte
+	replayStatus int
 }
 
 func newOfficialScoresServer(t *testing.T, body string) *officialScoresServer {
-	o := &officialScoresServer{status: http.StatusOK, body: body}
+	o := &officialScoresServer{status: http.StatusOK, body: body, replayStatus: http.StatusNotFound}
 	o.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/oauth/token" {
 			fmt.Fprint(w, `{"token_type":"Bearer","expires_in":86400,"access_token":"tok"}`)
@@ -1318,6 +1321,16 @@ func newOfficialScoresServer(t *testing.T, body string) *officialScoresServer {
 		}
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/api/v2/scores/") && strings.HasSuffix(r.URL.Path, "/download") {
+			o.calls = append(o.calls, r.URL.RequestURI())
+			if osr, ok := o.replays[r.URL.Path]; ok {
+				w.Header().Set("Content-Type", "application/x-osu-replay")
+				w.Write(osr)
+				return
+			}
+			w.WriteHeader(o.replayStatus)
+			return
+		}
 		if !strings.HasSuffix(r.URL.Path, "/scores") {
 			t.Errorf("unexpected official request %s", r.URL.RequestURI())
 			w.WriteHeader(http.StatusNotFound)
@@ -1340,17 +1353,17 @@ func (o *officialScoresServer) takeCalls() []string {
 }
 
 const officialScoresBody = `{"scores":[
-	{"id":4567890123456,"user_id":124493,"score":132408001,"max_combo":2385,"perfect":true,
+	{"id":4567890123456,"user_id":124493,"score":132408001,"max_combo":2385,"perfect":true,"replay":true,
 	 "mods":["HD","NC","PF"],"created_at":"2024-05-31T16:08:37Z",
 	 "statistics":{"count_50":0,"count_100":3,"count_300":1980,"count_miss":0,"count_katu":null,"count_geki":null},
 	 "user":{"id":124493,"username":"Cookiezi"}},
-	{"id":3000000001,"user_id":2,"score":50000000,"max_combo":2000,"perfect":false,
+	{"id":3000000001,"user_id":2,"score":50000000,"max_combo":2000,"perfect":false,"replay":false,
 	 "mods":[],"created_at":"2023-01-02T03:04:05+09:00",
 	 "statistics":{"count_50":1,"count_100":20,"count_300":1900,"count_miss":2,"count_katu":5,"count_geki":250},
 	 "user":null}]}`
 
 const (
-	officialLine1 = "4567890123456|Cookiezi|132408001|2385|0|3|1980|0|0|0|1|17000|124493|1|1717171717|0"
+	officialLine1 = "4567890123456|Cookiezi|132408001|2385|0|3|1980|0|0|0|1|17000|124493|1|1717171717|1"
 	officialLine2 = "3000000001||50000000|2000|1|20|1900|2|5|250|0|0|2|2|1672596245|0"
 	scoresHeader  = "\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n0.0\n"
 )
@@ -1931,4 +1944,161 @@ func TestDownloadBeatmapsetOfficialCached(t *testing.T) {
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdnVideo || hits != 4 {
 		t.Fatalf("corrupt fallback: %d %q hits=%d", rec.Code, rec.Header().Get("Location"), hits)
 	}
+}
+
+func osrString(v string) []byte {
+	if v == "" {
+		return []byte{0x00}
+	}
+	return append(binary.AppendUvarint([]byte{0x0b}, uint64(len(v))), v...)
+}
+
+func buildOSR(player, lifeBar string, frames []byte, lengthOverride *int32) []byte {
+	const onlineScoreIDTrailer uint64 = 4567890123456
+	b := []byte{0}
+	b = binary.LittleEndian.AppendUint32(b, 20240101)
+	b = append(b, osrString(mapMD5)...)
+	b = append(b, osrString(player)...)
+	b = append(b, osrString(strings.Repeat("f", 32))...)
+	for _, n := range []uint16{1980, 3, 0, 300, 10, 0} {
+		b = binary.LittleEndian.AppendUint16(b, n)
+	}
+	b = binary.LittleEndian.AppendUint32(b, 132408001)
+	b = binary.LittleEndian.AppendUint16(b, 2385)
+	b = append(b, 1)
+	b = binary.LittleEndian.AppendUint32(b, 17000)
+	b = append(b, osrString(lifeBar)...)
+	b = binary.LittleEndian.AppendUint64(b, 638500000000000000)
+	n := int32(len(frames))
+	if lengthOverride != nil {
+		n = *lengthOverride
+	}
+	b = binary.LittleEndian.AppendUint32(b, uint32(n))
+	b = append(b, frames...)
+	return binary.LittleEndian.AppendUint64(b, onlineScoreIDTrailer)
+}
+
+func TestExtractOSRReplayData(t *testing.T) {
+	frames := []byte("\x5d\x00\x00\x20\x00lzma frames")
+	twoByteULEBLifeBar := strings.Repeat("0|1,", 100)
+	for name, osr := range map[string][]byte{
+		"empty strings": buildOSR("", "", frames, nil),
+		"long life bar": buildOSR("Cookiezi", twoByteULEBLifeBar, frames, nil),
+	} {
+		got, err := extractOSRReplayData(osr)
+		if err != nil || !bytes.Equal(got, frames) {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+	}
+
+	valid := buildOSR("Cookiezi", "", frames, nil)
+	zero, negative, oversized := int32(0), int32(-5), int32(len(frames)+9)
+	badTag := slices.Clone(valid)
+	badTag[5] = 0x0c
+	badULEB := append(slices.Clone(valid[:5]), 0x0b, 0x80, 0x80)
+	overflowULEB := append(slices.Clone(valid[:5]), append([]byte{0x0b}, bytes.Repeat([]byte{0xff}, 11)...)...)
+	hugeString := append(slices.Clone(valid[:5]), binary.AppendUvarint([]byte{0x0b}, 1<<40)...)
+	cases := map[string][]byte{
+		"empty":            nil,
+		"header only":      valid[:5],
+		"bad string tag":   badTag,
+		"truncated ULEB":   badULEB,
+		"overflowing ULEB": overflowULEB,
+		"huge string":      hugeString,
+		"zero length":      buildOSR("Cookiezi", "", nil, &zero),
+		"negative length":  buildOSR("Cookiezi", "", frames, &negative),
+		"oversized length": buildOSR("Cookiezi", "", frames, &oversized),
+	}
+	headerLen := len(valid) - len(frames) - 8
+	for _, cut := range []int{headerLen - 1, headerLen - 4, headerLen + 1} {
+		cases[fmt.Sprintf("truncated at %d", cut)] = valid[:cut]
+	}
+	for name, osr := range cases {
+		if got, err := extractOSRReplayData(osr); err == nil {
+			t.Errorf("%s: got %q, want error", name, got)
+		}
+	}
+}
+
+func TestGetReplayOfficial(t *testing.T) {
+	const scoreID = 4567890123456
+	frames := []byte("\x5d\x00\x00\x20\x00official frames")
+	dlPath := fmt.Sprintf("/api/v2/scores/taiko/%d/download", scoreID)
+	replayURL := func(mode int, id int64) string {
+		return fmt.Sprintf("/web/osu-getreplay.php?m=%d&c=%d&%s", mode, id, authQuery("peppy"))
+	}
+
+	h, o := officialHarness(t, officialScoresBody)
+	o.replays = map[string][]byte{dlPath: buildOSR("Cookiezi", "0|1,", frames, nil)}
+
+	t.Run("downloads and caches frames", func(t *testing.T) {
+		for range 2 {
+			rec := h.get(replayURL(1, scoreID))
+			if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), frames) {
+				t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+			}
+		}
+		if got := o.takeCalls(); !slices.Equal(got, []string{dlPath}) {
+			t.Fatalf("calls = %v, want one download", got)
+		}
+		cached, err := os.ReadFile(filepath.Join(h.cfg.DataDir, "replays", "official", fmt.Sprintf("taiko_%d.osr", scoreID)))
+		if err != nil || !bytes.Equal(cached, frames) {
+			t.Fatalf("cached = %q, %v", cached, err)
+		}
+		if h.db.replayViews != 0 {
+			t.Fatalf("replayViews = %d", h.db.replayViews)
+		}
+	})
+
+	t.Run("empty cache file is refetched", func(t *testing.T) {
+		cachePath := filepath.Join(h.cfg.DataDir, "replays", "official", fmt.Sprintf("taiko_%d.osr", scoreID))
+		if err := os.WriteFile(cachePath, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := h.get(replayURL(1, scoreID))
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), frames) {
+			t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+		}
+		if got := o.takeCalls(); !slices.Equal(got, []string{dlPath}) {
+			t.Fatalf("calls = %v, want refetch", got)
+		}
+	})
+
+	t.Run("bancho failures and bad ids return 404", func(t *testing.T) {
+		o.replays["/api/v2/scores/osu/555/download"] = []byte("not an osr")
+		expect(t, h.get(replayURL(0, 404)), http.StatusNotFound, "")
+		expect(t, h.get(replayURL(0, 555)), http.StatusNotFound, "")
+		o.replayStatus = http.StatusBadGateway
+		expect(t, h.get(replayURL(0, 502)), http.StatusNotFound, "")
+		want := []string{"/api/v2/scores/osu/404/download", "/api/v2/scores/osu/555/download", "/api/v2/scores/osu/502/download"}
+		if got := o.takeCalls(); !slices.Equal(got, want) {
+			t.Fatalf("calls = %v, want %v", got, want)
+		}
+		expect(t, h.get(replayURL(0, 0)), http.StatusNotFound, "")
+		expect(t, h.get(replayURL(0, -3)), http.StatusNotFound, "")
+		if got := o.takeCalls(); len(got) != 0 {
+			t.Fatalf("non-positive id called Bancho: %v", got)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(h.cfg.DataDir, "replays", "official")); len(entries) != 1 {
+			t.Fatalf("official cache has %d entries, want 1", len(entries))
+		}
+	})
+
+	t.Run("local score skips bancho", func(t *testing.T) {
+		local := []byte("local frames")
+		h.db.scores = []sqlc.Score{{ID: 77, MapMd5: mapMD5, UserID: 1001, Status: 2}}
+		os.MkdirAll(filepath.Join(h.cfg.DataDir, "replays"), 0o755)
+		os.WriteFile(filepath.Join(h.cfg.DataDir, "replays", "77.osr"), local, 0o644)
+		if rec := h.get(replayURL(0, 77)); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), local) || h.db.replayViews != 1 {
+			t.Fatalf("local: %d %q views=%d", rec.Code, rec.Body.String(), h.db.replayViews)
+		}
+		if got := o.takeCalls(); len(got) != 0 {
+			t.Fatalf("local replay called Bancho: %v", got)
+		}
+	})
+
+	t.Run("unconfigured official api returns 404", func(t *testing.T) {
+		plain := newHarness(t)
+		expect(t, plain.get(replayURL(1, scoreID)), http.StatusNotFound, "")
+	})
 }

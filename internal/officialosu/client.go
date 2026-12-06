@@ -24,6 +24,8 @@ import (
 const (
 	requestTimeout     = 5 * time.Second
 	tokenRefreshMargin = time.Minute
+	maxResponseBytes   = 4 << 20
+	maxReplayBytes     = 16 << 20
 )
 
 // ErrNotFound is returned for an HTTP 404 from the API.
@@ -83,6 +85,10 @@ func (c *Client) Configured() bool {
 
 // Get fetches /api/v2{path}. A revoked token (401) is refreshed once.
 func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
+	return c.get(ctx, path, maxResponseBytes)
+}
+
+func (c *Client) get(ctx context.Context, path string, maxBytes int64) ([]byte, error) {
 	if !c.Configured() {
 		return nil, ErrNotConfigured
 	}
@@ -91,7 +97,7 @@ func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		raw, status, err := c.getWithToken(ctx, path, token)
+		raw, status, err := c.getWithToken(ctx, path, token, maxBytes)
 		if err == nil {
 			return raw, nil
 		}
@@ -104,7 +110,7 @@ func (c *Client) Get(ctx context.Context, path string) ([]byte, error) {
 	return nil, errors.New("officialosu: unauthorized")
 }
 
-func (c *Client) getWithToken(ctx context.Context, path, token string) ([]byte, int, error) {
+func (c *Client) getWithToken(ctx context.Context, path, token string, maxBytes int64) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v2"+path, nil)
@@ -126,8 +132,14 @@ func (c *Client) getWithToken(ctx context.Context, path, token string) ([]byte, 
 	default:
 		return nil, resp.StatusCode, fmt.Errorf("officialosu: GET %s: status %d", path, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	return body, resp.StatusCode, err
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, resp.StatusCode, fmt.Errorf("officialosu: GET %s: response larger than %d bytes", path, maxBytes)
+	}
+	return body, resp.StatusCode, nil
 }
 
 func (c *Client) invalidateToken(token string) {
@@ -212,4 +224,9 @@ func (c *Client) GetUserBestScores(ctx context.Context, userID int32, mode strin
 	var scores []Score
 	err := c.getJSON(ctx, fmt.Sprintf("/users/%d/scores/best?%s", userID, q.Encode()), &scores)
 	return scores, err
+}
+
+// GetScoreReplay downloads the full .osr file of a score in mode.
+func (c *Client) GetScoreReplay(ctx context.Context, mode string, scoreID int64) ([]byte, error) {
+	return c.get(ctx, fmt.Sprintf("/scores/%s/%d/download", mode, scoreID), maxReplayBytes)
 }
