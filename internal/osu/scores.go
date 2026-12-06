@@ -22,6 +22,9 @@ import (
 	"github.com/heisannn/bonsai/internal/impersonate"
 	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
+	ppcalc "github.com/heisannn/bonsai/internal/pp"
+	"github.com/heisannn/bonsai/internal/pp/beatmap"
+	ppmods "github.com/heisannn/bonsai/internal/pp/mods"
 )
 
 // Score status values (see the scores table).
@@ -271,7 +274,10 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 		s.logger.Warn("score bmk does not match beatmap", "user_id", user.ID, "bmk", bmk, "md5", bm.Md5)
 	}
 	acc := sub.accuracy()
-	var pp float64 // no performance calculator yet
+	var pp float64
+	if sub.passed && hasLeaderboard(bm.Status) {
+		pp = s.performance(ctx, bm, sub)
+	}
 
 	statsBefore, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: user.ID, Mode: sub.mode})
 	if isNotFound(err) {
@@ -396,6 +402,115 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	return text(c, strings.Join(parts, "|"))
 }
 
+// unrankedMods award no pp. Relax and autopilot stay ranked: they have their
+// own pp-ordered modes.
+const unrankedMods = ppmods.AT | ppmods.CN | ppmods.TP | ppmods.V2 | ppmods.RD
+
+// ppScore is what pp is calculated from, whether the score is being
+// submitted or recalculated from the scores table.
+type ppScore struct {
+	modeVN                                         int
+	mods                                           int32
+	maxCombo, n300, n100, n50, ngeki, nkatu, nmiss int32
+	score                                          int64
+}
+
+func (sub submission) ppScore() ppScore {
+	return ppScore{modeVN: sub.modeVN, mods: sub.mods, maxCombo: sub.maxCombo, n300: sub.n300, n100: sub.n100,
+		n50: sub.n50, ngeki: sub.ngeki, nkatu: sub.nkatu, nmiss: sub.nmiss, score: sub.score}
+}
+
+func storedPPScore(sc sqlc.Score) ppScore {
+	return ppScore{modeVN: int(sc.Mode % 4), mods: sc.Mods, maxCombo: sc.MaxCombo, n300: sc.N300, n100: sc.N100,
+		n50: sc.N50, ngeki: sc.Ngeki, nkatu: sc.Nkatu, nmiss: sc.Nmiss, score: sc.Score}
+}
+
+// judgements returns every judgement the score records, and those that each
+// stand for one object (osu!) or one combo-counting judgement (other modes).
+func (p ppScore) judgements() (total, perObject int64) {
+	n300, n100, n50 := int64(p.n300), int64(p.n100), int64(p.n50)
+	ngeki, nkatu, nmiss := int64(p.ngeki), int64(p.nkatu), int64(p.nmiss)
+	switch p.modeVN {
+	case 0:
+		total = n300 + n100 + n50 + nmiss
+		return total, total
+	case 1:
+		total = n300 + n100 + nmiss
+		return total, total
+	case 2:
+		return n300 + n100 + n50 + nkatu + nmiss, n300 + n100 + nmiss
+	default:
+		total = ngeki + n300 + nkatu + n100 + n50 + nmiss
+		return total, total
+	}
+}
+
+// errNoBeatmap wraps a failure to load the .osu file, as opposed to a score
+// the file shows to be invalid.
+var errNoBeatmap = errors.New("pp: .osu file unavailable")
+
+// scorePP returns a passing score's pp on a leaderboard beatmap. load is
+// called only when the score can earn pp. A score that is invalid for the
+// beatmap is worth 0 and returned with an error describing why.
+func scorePP(p ppScore, load func() (*beatmap.Beatmap, error)) (float64, error) {
+	if ppmods.Mods(uint32(p.mods)).HasAny(unrankedMods) {
+		return 0, nil
+	}
+	if min(p.n300, p.n100, p.n50, p.ngeki, p.nkatu, p.nmiss, p.maxCombo) < 0 {
+		return 0, errors.New("pp: negative score counts")
+	}
+	total, perObject := p.judgements()
+	if total == 0 {
+		return 0, errors.New("pp: pass without judgements")
+	}
+	bm, err := load()
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w", errNoBeatmap, err)
+	}
+	res, err := ppcalc.CalculatePerformanceFromBeatmap(bm, ppcalc.ScoreParams{
+		Mode: p.modeVN,
+		// Stable scores always carry lazer's Classic mod.
+		Mods:     ppmods.Mods(uint32(p.mods)) | ppmods.Classic,
+		MaxCombo: int(p.maxCombo),
+		N300:     int(p.n300), N100: int(p.n100), N50: int(p.n50),
+		NGeki: int(p.ngeki), NKatu: int(p.nkatu), NMiss: int(p.nmiss),
+		LegacyTotalScore: p.score,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("pp: calculation failed: %w", err)
+	}
+	d := res.Difficulty
+	limit := int64(d.MaxCombo)
+	if d.Osu != nil {
+		limit = int64(d.Osu.HitCircleCount + d.Osu.SliderCount + d.Osu.SpinnerCount)
+	}
+	if perObject > limit || int(p.maxCombo) > d.MaxCombo {
+		return 0, fmt.Errorf("pp: score exceeds beatmap: %d judgements (limit %d), combo %d (max %d)",
+			perObject, limit, p.maxCombo, d.MaxCombo)
+	}
+	if res.Total < 0 || math.IsNaN(res.Total) || math.IsInf(res.Total, 0) {
+		return 0, fmt.Errorf("pp: invalid result %v", res.Total)
+	}
+	return res.Total, nil
+}
+
+// loadBeatmap fetches and parses bm's .osu file.
+func (s *Server) loadBeatmap(ctx context.Context, bm sqlc.Beatmap) (*beatmap.Beatmap, error) {
+	raw, err := s.osuFile(ctx, bm)
+	if err != nil {
+		return nil, err
+	}
+	return ppcalc.ParseBeatmap(raw)
+}
+
+func (s *Server) performance(ctx context.Context, bm sqlc.Beatmap, sub submission) float64 {
+	pp, err := scorePP(sub.ppScore(), func() (*beatmap.Beatmap, error) { return s.loadBeatmap(ctx, bm) })
+	if err != nil {
+		s.logger.Warn("pp: score not calculated", "beatmap_id", bm.ID, "md5", bm.Md5, "mode", sub.modeVN, "err", err)
+	}
+	return pp
+}
+
 func (s *Server) globalRank(c *echo.Context, user sqlc.User, st sqlc.UserStat) (int32, error) {
 	if impersonated(user, st.Mode) {
 		return st.BanchoRank, nil
@@ -458,19 +573,8 @@ func (s *Server) updateStats(c *echo.Context, user sqlc.User, st sqlc.UserStat, 
 		if hasPrev {
 			adjustGradeCount(&st, prev.Grade, -1)
 		}
-		merged := false
-		if impersonated(user, st.Mode) {
-			var err error
-			if merged, err = s.mergeBanchoStats(ctx, &st); err != nil {
-				return st, err
-			}
-		}
-		if !merged {
-			best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 100})
-			if err != nil {
-				return st, err
-			}
-			st.Accuracy, st.Pp = weightedAccPP(best)
+		if err := s.rankedStats(ctx, user, &st); err != nil {
+			return st, err
 		}
 	}
 
@@ -481,6 +585,23 @@ func (s *Server) updateStats(c *echo.Context, user sqlc.User, st sqlc.UserStat, 
 		SCount: st.SCount, ACount: st.ACount, BanchoRank: st.BanchoRank,
 	})
 	return st, err
+}
+
+// rankedStats recomputes the pp, accuracy and Bancho rank st derives from
+// the player's best scores.
+func (s *Server) rankedStats(ctx context.Context, user sqlc.User, st *sqlc.UserStat) error {
+	if impersonated(user, st.Mode) {
+		merged, err := s.mergeBanchoStats(ctx, st)
+		if merged || err != nil {
+			return err
+		}
+	}
+	best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 100})
+	if err != nil {
+		return err
+	}
+	st.Accuracy, st.Pp = weightedAccPP(best)
+	return nil
 }
 
 func impersonated(user sqlc.User, mode int16) bool {

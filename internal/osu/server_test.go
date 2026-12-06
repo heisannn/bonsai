@@ -2,6 +2,7 @@ package osu
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -329,6 +330,8 @@ func (f *fakeDB) GetBestScore(_ context.Context, p sqlc.GetBestScoreParams) (sql
 }
 
 func (f *fakeDB) GetScore(_ context.Context, id int64) (sqlc.Score, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for _, sc := range f.scores {
 		if sc.ID == id {
 			return sc, nil
@@ -385,7 +388,8 @@ func (f *fakeDB) ListUserBestScores(_ context.Context, p sqlc.ListUserBestScores
 			out = append(out, sc)
 		}
 	}
-	return out, nil
+	slices.SortStableFunc(out, func(a, b sqlc.Score) int { return cmp.Compare(b.Pp, a.Pp) })
+	return out[:min(len(out), int(p.MaxRows))], nil
 }
 
 func (f *fakeDB) ScoreExistsByChecksum(_ context.Context, sum string) (bool, error) {
@@ -464,6 +468,7 @@ type harness struct {
 	db  *fakeDB
 	cfg config.Config
 	e   *echo.Echo
+	srv *Server
 }
 
 func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
@@ -472,6 +477,23 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 }
 
 func newHarnessWithStore(t *testing.T, store cache.Store, mutate ...func(*config.Config)) *harness {
+	t.Helper()
+	return newHarnessWithClient(t, store, &http.Client{Transport: testTransport{}}, mutate...)
+}
+
+type testTransport struct{ allowOsuFiles bool }
+
+func (tr testTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if host := r.URL.Hostname(); host != "127.0.0.1" && host != "::1" && host != "localhost" {
+		return nil, fmt.Errorf("test transport: refusing non-loopback request to %s", r.URL)
+	}
+	if !tr.allowOsuFiles && strings.HasPrefix(r.URL.Path, "/osu/") {
+		return nil, fmt.Errorf("test transport: .osu downloads disabled: %s", r.URL)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func newHarnessWithClient(t *testing.T, store cache.Store, client *http.Client, mutate ...func(*config.Config)) *harness {
 	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte(testPwMD5), bcrypt.MinCost)
 	if err != nil {
@@ -511,8 +533,9 @@ func newHarnessWithStore(t *testing.T, store cache.Store, mutate ...func(*config
 	}
 	e := echo.New()
 	logger := slog.New(slog.DiscardHandler)
-	Register(e, NewServer(f, cfg, nil, logger, store, officialosu.New(cfg, nil, store, logger)))
-	return &harness{t: t, db: f, cfg: cfg, e: e}
+	srv := NewServer(f, cfg, client, logger, store, officialosu.New(cfg, nil, store, logger))
+	Register(e, srv)
+	return &harness{t: t, db: f, cfg: cfg, e: e, srv: srv}
 }
 
 func (h *harness) do(req *http.Request) *httptest.ResponseRecorder {
@@ -874,6 +897,8 @@ type scoreSubmission struct {
 	checksum                 string // random when empty
 	hits                     string // n300:n100:n50:ngeki:nkatu:nmiss
 	score                    int64
+	combo                    int
+	mode                     int
 }
 
 func submitRequest(t *testing.T, s scoreSubmission) *http.Request {
@@ -891,8 +916,11 @@ func submitRequest(t *testing.T, s scoreSubmission) *http.Request {
 	if s.score == 0 {
 		s.score = 52310021
 	}
-	data := fmt.Sprintf("%s:%s :%s:%s:%d:2385:True:%s:%d:%s:0:240101120000:%s  ",
-		s.md5, s.user, s.checksum, s.hits, s.score, s.grade, s.mods, s.passed, osuver)
+	if s.combo == 0 {
+		s.combo = 2385
+	}
+	data := fmt.Sprintf("%s:%s :%s:%s:%d:%d:True:%s:%d:%s:%d:240101120000:%s  ",
+		s.md5, s.user, s.checksum, s.hits, s.score, s.combo, s.grade, s.mods, s.passed, s.mode, osuver)
 	enc := func(b []byte) []byte {
 		ct, err := rijndael.EncryptCBC(key, iv, b)
 		if err != nil {
