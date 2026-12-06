@@ -79,6 +79,29 @@ services:
     volumes:
       - bonsai_data:/data
 
+  recalc:
+    profiles: ["tools"]
+    build:
+      context: .
+      args:
+        SERVICE: recalc
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      DATABASE_URL: *database-url
+      DATA_DIR: /data
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      OSU_API_CLIENT_ID: ${OSU_API_CLIENT_ID:-}
+      OSU_API_CLIENT_SECRET: ${OSU_API_CLIENT_SECRET:-}
+    volumes:
+      - bonsai_data:/data
+
   beatmaps:
     <<: *service
     build:

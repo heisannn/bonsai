@@ -54,4 +54,4 @@ test: ## Run Go unit tests with race detector
 	go test -race ./...
 
 recalc: ## Recalculate stored pp and user stats (ARGS="-dry-run -only-zero -user-id N -mode N -workers N")
-	go run ./cmd/recalc $(ARGS)
+	$(COMPOSE) run --rm --build recalc $(ARGS)
