@@ -15,6 +15,9 @@
 		header_up Host {http.request.host}
 		header_up X-Real-IP {remote_host}
 		header_up X-Forwarded-For {remote_host}
+		# Strip Expect so upstream Go net/http does not emit a second 100 Continue
+		# on top of Caddy's own (which leaks connections in osu! stable on POST).
+		header_up -Expect
 	}
 }
 
