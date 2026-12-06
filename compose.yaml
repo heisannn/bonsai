@@ -25,6 +25,15 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   bancho:
     <<: *service
     build:
@@ -50,11 +59,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       LISTEN_ADDR: :8080
       DOMAIN: ${DOMAIN:-localhost}
       DATABASE_URL: *database-url
       DATA_DIR: /data
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-json}
       OSU_API_CLIENT_ID: ${OSU_API_CLIENT_ID:-}

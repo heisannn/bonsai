@@ -26,6 +26,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		"LISTEN_ADDR":                  ":9000",
 		"DOMAIN":                       "example.com",
 		"DATABASE_URL":                 "postgres://x",
+		"REDIS_URL":                    "redis://r:6379/0",
 		"DATA_DIR":                     "/data",
 		"LOG_LEVEL":                    "debug",
 		"LOG_FORMAT":                   "text",
@@ -47,7 +48,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		ListenAddr: ":9000", Domain: "example.com", DatabaseURL: "postgres://x", DataDir: "/data",
+		ListenAddr: ":9000", Domain: "example.com", DatabaseURL: "postgres://x", RedisURL: "redis://r:6379/0", DataDir: "/data",
 		LogLevel: slog.LevelDebug, LogFormat: "text",
 		MirrorBeatmapURL: "https://m/api/v2", MirrorSearchURL: "https://m/search", MirrorDownloadURL: "https://m/d",
 		OfficialOsuURL: "https://o", OfficialBeatmapsURL: "https://b",

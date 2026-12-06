@@ -13,6 +13,7 @@ type Config struct {
 	ListenAddr  string     // LISTEN_ADDR
 	Domain      string     // DOMAIN
 	DatabaseURL string     // DATABASE_URL
+	RedisURL    string     // REDIS_URL: empty disables caching
 	DataDir     string     // DATA_DIR: replays, screenshots, avatars, .osu files
 	LogLevel    slog.Level // LOG_LEVEL: debug, info, warn, error
 	LogFormat   string     // LOG_FORMAT: json or text
@@ -78,6 +79,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	str("LISTEN_ADDR", &c.ListenAddr)
 	str("DOMAIN", &c.Domain)
 	str("DATABASE_URL", &c.DatabaseURL)
+	str("REDIS_URL", &c.RedisURL)
 	str("DATA_DIR", &c.DataDir)
 	if v := strings.TrimSpace(getenv("LOG_LEVEL")); v != "" {
 		var lvl slog.Level
