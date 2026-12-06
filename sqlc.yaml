@@ -26,6 +26,11 @@ sql:
             go_type:
               type: int32
               pointer: true
+          - db_type: pg_catalog.int2
+            nullable: true
+            go_type:
+              type: int16
+              pointer: true
           - db_type: text
             nullable: true
             go_type:

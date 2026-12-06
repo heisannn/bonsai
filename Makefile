@@ -4,7 +4,7 @@ OSU_PLIST := $(OSU_APP)/Contents/Info.plist
 OSU_DIR := $(OSU_APP)/Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/osu!
 DEV_DOMAIN ?= bonsai-dev.orb.local
 
-.PHONY: help up down logs ps dev official client-local client-official client-status generate test
+.PHONY: help up down logs ps dev official client-local client-official client-status generate test recalc
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -52,3 +52,6 @@ generate: ## Regenerate OpenAPI and sqlc code
 
 test: ## Run Go unit tests with race detector
 	go test -race ./...
+
+recalc: ## Recalculate stored pp and user stats (ARGS="-dry-run -only-zero -user-id N -mode N -workers N")
+	go run ./cmd/recalc $(ARGS)

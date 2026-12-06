@@ -71,3 +71,29 @@ WHERE scores.user_id = $1
   AND beatmaps.status IN (2, 3)
 ORDER BY scores.pp DESC
 LIMIT @max_rows;
+
+-- name: ListScoresForRecalc :many
+-- Passing scores on leaderboard maps, grouped by map for pp recalculation.
+SELECT sqlc.embed(scores), sqlc.embed(beatmaps)
+FROM scores JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+WHERE scores.passed
+  AND beatmaps.status IN (2, 3, 5)
+  AND (NOT @only_zero::bool OR scores.pp = 0)
+  AND (sqlc.narg(user_id)::int IS NULL OR scores.user_id = sqlc.narg(user_id)::int)
+  AND (sqlc.narg(mode)::smallint IS NULL OR scores.mode = sqlc.narg(mode)::smallint)
+ORDER BY scores.map_md5, scores.id;
+
+-- name: UpdateScorePP :exec
+UPDATE scores SET pp = $2 WHERE id = $1;
+
+-- name: ListScoresForBestRecalc :many
+-- Passing scores on leaderboard maps in pp-ordered modes (relax, autopilot),
+-- grouped by (user, map, mode).
+SELECT scores.* FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+WHERE scores.passed
+  AND scores.mode >= 4
+  AND beatmaps.status IN (2, 3, 5)
+  AND (sqlc.narg(user_id)::int IS NULL OR scores.user_id = sqlc.narg(user_id)::int)
+  AND (sqlc.narg(mode)::smallint IS NULL OR scores.mode = sqlc.narg(mode)::smallint)
+ORDER BY scores.user_id, scores.map_md5, scores.mode, scores.id;

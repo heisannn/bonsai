@@ -136,6 +136,73 @@ func (q *Queries) ListUserStats(ctx context.Context, userID int32) ([]UserStat, 
 	return items, nil
 }
 
+const listUserStatsForRecalc = `-- name: ListUserStatsForRecalc :many
+SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE ($1::int IS NULL OR user_stats.user_id = $1::int)
+  AND ($2::smallint IS NULL OR user_stats.mode = $2::smallint)
+ORDER BY user_stats.user_id, user_stats.mode
+`
+
+type ListUserStatsForRecalcParams struct {
+	UserID *int32
+	Mode   *int16
+}
+
+type ListUserStatsForRecalcRow struct {
+	UserStat UserStat
+	User     User
+}
+
+func (q *Queries) ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsForRecalcParams) ([]ListUserStatsForRecalcRow, error) {
+	rows, err := q.db.Query(ctx, listUserStatsForRecalc, arg.UserID, arg.Mode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserStatsForRecalcRow{}
+	for rows.Next() {
+		var i ListUserStatsForRecalcRow
+		if err := rows.Scan(
+			&i.UserStat.UserID,
+			&i.UserStat.Mode,
+			&i.UserStat.TotalScore,
+			&i.UserStat.RankedScore,
+			&i.UserStat.Pp,
+			&i.UserStat.Plays,
+			&i.UserStat.Playtime,
+			&i.UserStat.Accuracy,
+			&i.UserStat.MaxCombo,
+			&i.UserStat.TotalHits,
+			&i.UserStat.ReplayViews,
+			&i.UserStat.XhCount,
+			&i.UserStat.XCount,
+			&i.UserStat.ShCount,
+			&i.UserStat.SCount,
+			&i.UserStat.ACount,
+			&i.UserStat.BanchoRank,
+			&i.User.ID,
+			&i.User.Name,
+			&i.User.SafeName,
+			&i.User.Email,
+			&i.User.PwBcrypt,
+			&i.User.Privileges,
+			&i.User.Country,
+			&i.User.SilenceEnd,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BanchoUserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateUserStats = `-- name: UpdateUserStats :exec
 UPDATE user_stats SET
     total_score = $3,
@@ -191,6 +258,32 @@ func (q *Queries) UpdateUserStats(ctx context.Context, arg UpdateUserStatsParams
 		arg.ShCount,
 		arg.SCount,
 		arg.ACount,
+		arg.BanchoRank,
+	)
+	return err
+}
+
+const updateUserStatsPP = `-- name: UpdateUserStatsPP :exec
+UPDATE user_stats SET pp = $3, accuracy = $4, bancho_rank = $5
+WHERE user_id = $1 AND mode = $2
+`
+
+type UpdateUserStatsPPParams struct {
+	UserID     int32
+	Mode       int16
+	Pp         int32
+	Accuracy   float64
+	BanchoRank int32
+}
+
+// Touches only the pp-derived columns, so it never races counters a live
+// submission is updating.
+func (q *Queries) UpdateUserStatsPP(ctx context.Context, arg UpdateUserStatsPPParams) error {
+	_, err := q.db.Exec(ctx, updateUserStatsPP,
+		arg.UserID,
+		arg.Mode,
+		arg.Pp,
+		arg.Accuracy,
 		arg.BanchoRank,
 	)
 	return err

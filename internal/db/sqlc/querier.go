@@ -65,9 +65,15 @@ type Querier interface {
 	// the viewer and their friends.
 	ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboardParams) ([]ListMapLeaderboardRow, error)
 	ListOnlineSessions(ctx context.Context, since time.Time) ([]ListOnlineSessionsRow, error)
+	// Passing scores on leaderboard maps in pp-ordered modes (relax, autopilot),
+	// grouped by (user, map, mode).
+	ListScoresForBestRecalc(ctx context.Context, arg ListScoresForBestRecalcParams) ([]Score, error)
+	// Passing scores on leaderboard maps, grouped by map for pp recalculation.
+	ListScoresForRecalc(ctx context.Context, arg ListScoresForRecalcParams) ([]ListScoresForRecalcRow, error)
 	ListUnreadDirectMessages(ctx context.Context, toID int32) ([]ListUnreadDirectMessagesRow, error)
 	ListUserBestScores(ctx context.Context, arg ListUserBestScoresParams) ([]Score, error)
 	ListUserStats(ctx context.Context, userID int32) ([]UserStat, error)
+	ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsForRecalcParams) ([]ListUserStatsForRecalcRow, error)
 	ListUsersByIDs(ctx context.Context, ids []int32) ([]User, error)
 	MarkAllDirectMessagesRead(ctx context.Context, toID int32) error
 	MarkDirectMessagesRead(ctx context.Context, arg MarkDirectMessagesReadParams) error
@@ -76,6 +82,7 @@ type Querier interface {
 	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
 	UpdateBeatmapStatus(ctx context.Context, arg UpdateBeatmapStatusParams) error
 	UpdateImpersonationUser(ctx context.Context, arg UpdateImpersonationUserParams) (User, error)
+	UpdateScorePP(ctx context.Context, arg UpdateScorePPParams) error
 	UpdateScoreStatus(ctx context.Context, arg UpdateScoreStatusParams) error
 	UpdateSessionMode(ctx context.Context, arg UpdateSessionModeParams) error
 	UpdateUserCountry(ctx context.Context, arg UpdateUserCountryParams) error
@@ -83,6 +90,9 @@ type Querier interface {
 	UpdateUserPrivileges(ctx context.Context, arg UpdateUserPrivilegesParams) error
 	UpdateUserSilenceEnd(ctx context.Context, arg UpdateUserSilenceEndParams) error
 	UpdateUserStats(ctx context.Context, arg UpdateUserStatsParams) error
+	// Touches only the pp-derived columns, so it never races counters a live
+	// submission is updating.
+	UpdateUserStatsPP(ctx context.Context, arg UpdateUserStatsPPParams) error
 	UpsertBanchoUserStats(ctx context.Context, arg UpsertBanchoUserStatsParams) error
 	UpsertBeatmap(ctx context.Context, arg UpsertBeatmapParams) error
 	UpsertBeatmapset(ctx context.Context, arg UpsertBeatmapsetParams) error

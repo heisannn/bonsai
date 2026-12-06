@@ -37,3 +37,16 @@ SELECT CASE WHEN s.pp = 0 THEN 0 ELSE (
     WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1 AND u.bancho_user_id IS NULL
 ) END::int AS rank
 FROM user_stats s WHERE s.user_id = $1 AND s.mode = $2;
+
+-- name: ListUserStatsForRecalc :many
+SELECT sqlc.embed(user_stats), sqlc.embed(users)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE (sqlc.narg(user_id)::int IS NULL OR user_stats.user_id = sqlc.narg(user_id)::int)
+  AND (sqlc.narg(mode)::smallint IS NULL OR user_stats.mode = sqlc.narg(mode)::smallint)
+ORDER BY user_stats.user_id, user_stats.mode;
+
+-- name: UpdateUserStatsPP :exec
+-- Touches only the pp-derived columns, so it never races counters a live
+-- submission is updating.
+UPDATE user_stats SET pp = $3, accuracy = $4, bancho_rank = $5
+WHERE user_id = $1 AND mode = $2;
