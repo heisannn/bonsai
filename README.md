@@ -2,8 +2,15 @@
 
 Go で実装する osu! stable 向けプライベートサーバーです。
 
-> [!NOTE]
-> 現在初期開発段階です。
+## Features
+
+- **Bancho プロトコル対応**: ログイン、オンライン状態やプレイ中マップの共有、パブリックチャンネル・DM、フレンド管理
+- **スコア・リーダーボード・リプレイ**: スコア提出、リーダーボード（Global / Mod / Friends / Country）、Relax / Autopilot モード、リプレイの保存・再生、ゲーム内アカウント登録
+- **PP 計算**: osu!lazer 準拠の難易度・PP 計算（osu! / Taiko / Catch / Mania 全 4 モード対応）および既存スコアの再計算コマンド（`cmd/recalc`）
+- **公式 osu! (Bancho) 連携**:
+  - osu! API v2 経由での公式リーダーボード取得・キャッシュ
+  - **Impersonation モード**: `bancho_<ユーザー名>` でログインすることで公式アカウントのトップ 100 を同期し、ローカルのプレイ結果とマージして PP・精度・グローバルランクを再計算
+- **osu!direct・その他クライアント機能**: ミラー経由の osu!direct 検索・ダウンロード、スクリーンショットのアップロード・閲覧、ビートマップのコメント・お気に入り・評価、アバター（公式フォールバック対応）・アセット配信
 
 ## 必要環境
 
@@ -15,27 +22,8 @@ Go で実装する osu! stable 向けプライベートサーバーです。
 mise install
 ```
 
-## 構成
-
-5 つのサービス（`bancho` / `osu` / `beatmaps` / `avatars` / `assets`）で構成されます。
-
-- HTTP: [Echo v5](https://github.com/labstack/echo)、ハンドラは [oapi-codegen](https://github.com/oapi-codegen/oapi-codegen) で生成
-- DB: PostgreSQL（[pgx](https://github.com/jackc/pgx) + [sqlc](https://sqlc.dev/)）
-- DI / ライフサイクル: [samber/do/v2](https://github.com/samber/do)。各 `cmd/*/main.go` は `app.Run` に `do.Package` を並べるだけのコンポジションルートで、`/healthz` は DI コンテナのヘルスチェック結果を返し、終了時は依存関係の逆順でシャットダウンします。
-- ログ: 標準ライブラリの `log/slog`（`LOG_LEVEL` / `LOG_FORMAT` でレベルと形式を指定し、全ログに `service` 属性を付与）
-
 ## 起動
 
 ```bash
 docker compose up --build
-```
-
-## ディレクトリ構成
-
-```text
-.
-├── cmd/        # エントリーポイント
-├── internal/   # 内部パッケージ
-├── go.mod
-└── mise.toml
 ```
