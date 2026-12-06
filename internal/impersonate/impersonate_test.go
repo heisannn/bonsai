@@ -353,3 +353,54 @@ func TestSyncModeSkipsNonVanillaModes(t *testing.T) {
 		t.Fatalf("relax sync touched something: %v %v", fake.Requests(), db.stats)
 	}
 }
+
+func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
+	// Inactive Bancho player: statistics.pp and global_rank are 0, but best
+	// scores (500, 400, 300 → 1150.75pp) still exist.
+	inactive := heartz()
+	st := inactive.Stats["osu"]
+	st.PP = 0
+	st.GlobalRank = 0
+	inactive.Stats["osu"] = st
+
+	fake := officialosutest.New(t, inactive)
+	db := newFakeDB()
+
+	got := sync0(t, db, fake.Client())
+	if got.Pp != 1151 {
+		t.Fatalf("Pp = %d, want 1151", got.Pp)
+	}
+	if got.Accuracy != 98.5 {
+		t.Fatalf("Accuracy = %v, want 98.5", got.Accuracy)
+	}
+	if got.BanchoRank <= 0 {
+		t.Fatalf("BanchoRank = %d, want > 0", got.BanchoRank)
+	}
+	if fake.CountRequests("/rankings/") == 0 {
+		t.Fatal("expected a ranking lookup to estimate rank")
+	}
+
+	// When Bancho also reports 0 hit accuracy, fall back to weighted accuracy.
+	st.HitAccuracy = 0
+	inactive.Stats["osu"] = st
+	fake2 := officialosutest.New(t, inactive)
+	db2 := newFakeDB()
+	got2 := sync0(t, db2, fake2.Client())
+	wantAcc := impersonate.WeightedAccuracy([]impersonate.BestScore{
+		{PP: 500, AccuracyPercent: 99},
+		{PP: 400, AccuracyPercent: 98},
+		{PP: 300, AccuracyPercent: 97},
+	})
+	if got2.Pp != 1151 || math.Abs(got2.Accuracy-wantAcc) > 1e-6 || got2.BanchoRank <= 0 {
+		t.Fatalf("got2 = %+v, want pp 1151 acc %v rank > 0", got2, wantAcc)
+	}
+
+	// When Bancho reports 0 pp and has no best scores, stay at 0 with no ranking lookup.
+	inactive.Best["osu"] = nil
+	fake3 := officialosutest.New(t, inactive)
+	db3 := newFakeDB()
+	got3 := sync0(t, db3, fake3.Client())
+	if got3.Pp != 0 || got3.BanchoRank != 0 || fake3.CountRequests("/rankings/") != 0 {
+		t.Fatalf("empty best scores: got %+v, ranking calls %d", got3, fake3.CountRequests("/rankings/"))
+	}
+}

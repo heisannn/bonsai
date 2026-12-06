@@ -118,9 +118,11 @@ type Stats struct {
 }
 
 // Recalculate merges the player's synced Bancho best scores with their local
-// bonsai best scores in mode. While no local score is in the top 100 it
-// returns the synced Bancho stats unchanged. A failed rank lookup keeps the
-// synced rank.
+// bonsai best scores in mode. While no local score is in the top 100 and
+// Bancho reported a non-zero pp, it returns the synced Bancho stats unchanged.
+// When Bancho reported 0 pp (for example, an inactive player) but best scores
+// exist, it computes pp and estimates the Bancho rank from those scores. A
+// failed rank lookup keeps the synced rank.
 func Recalculate(ctx context.Context, q sqlc.Querier, api *officialosu.Client, logger *slog.Logger,
 	userID int32, mode int16, base sqlc.BanchoUserStat) (Stats, error) {
 	unchanged := Stats{PP: base.BasePp, AccuracyPercent: base.BaseAccuracy, Rank: base.BaseRank}
@@ -133,11 +135,15 @@ func Recalculate(ctx context.Context, q sqlc.Querier, api *officialosu.Client, l
 		return Stats{}, fmt.Errorf("list local best scores: %w", err)
 	}
 	merged, localEntered := MergeBestScores(banchoBestScores(rows), localBestScores(local))
-	if !localEntered {
+	pp := WeightedPP(merged) + base.BonusPp
+	if !localEntered && (base.BasePp > 0 || pp <= 0) {
 		return unchanged, nil
 	}
-	pp := WeightedPP(merged) + base.BonusPp
-	stats := Stats{PP: pp, AccuracyPercent: WeightedAccuracy(merged), Rank: base.BaseRank}
+	acc := WeightedAccuracy(merged)
+	if !localEntered && base.BaseAccuracy > 0 {
+		acc = base.BaseAccuracy
+	}
+	stats := Stats{PP: pp, AccuracyPercent: acc, Rank: base.BaseRank}
 	modeName, ok := officialosu.ModeName(mode)
 	if !ok {
 		return stats, nil
