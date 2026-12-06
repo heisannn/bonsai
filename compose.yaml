@@ -11,14 +11,14 @@ x-database-url: &database-url postgres://${POSTGRES_USER:-bonsai}:${POSTGRES_PAS
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-bonsai}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bonsai}
       POSTGRES_DB: ${POSTGRES_DB:-bonsai}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -26,7 +26,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
