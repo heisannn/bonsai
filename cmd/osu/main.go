@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/heisannn/bonsai/internal/app"
+	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/httpserver"
@@ -17,7 +18,7 @@ import (
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := app.Run(ctx, "osu", config.Package, httpserver.Package, db.Package, osu.Package)
+	err := app.Run(ctx, "osu", config.Package, httpserver.Package, db.Package, cache.Package, osu.Package)
 	stop()
 	if err != nil {
 		httpserver.NewLogger(os.Stdout, slog.LevelError, "json", "osu").Error("service exited", "err", err)

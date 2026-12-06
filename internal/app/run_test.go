@@ -19,6 +19,7 @@ import (
 	"github.com/heisannn/bonsai/internal/avatars"
 	"github.com/heisannn/bonsai/internal/bancho"
 	"github.com/heisannn/bonsai/internal/beatmaps"
+	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
@@ -149,7 +150,7 @@ func TestServiceGraphsAreComplete(t *testing.T) {
 	}
 	for name, pkgs := range map[string][]func(do.Injector){
 		"bancho":   {config.Package, httpserver.Package, db.Package, bancho.Package},
-		"osu":      {config.Package, httpserver.Package, db.Package, osu.Package},
+		"osu":      {config.Package, httpserver.Package, db.Package, cache.Package, osu.Package},
 		"beatmaps": {config.Package, httpserver.Package, beatmaps.Package},
 		"avatars":  {config.Package, httpserver.Package, avatars.Package},
 		"assets":   {config.Package, httpserver.Package, assets.Package},

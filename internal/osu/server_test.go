@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"mime/multipart"
@@ -27,6 +28,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/heisannn/bonsai/internal/auth"
+	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
@@ -463,6 +465,11 @@ type harness struct {
 
 func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 	t.Helper()
+	return newHarnessWithStore(t, nil, mutate...)
+}
+
+func newHarnessWithStore(t *testing.T, store cache.Store, mutate ...func(*config.Config)) *harness {
+	t.Helper()
 	hash, err := bcrypt.GenerateFromPassword([]byte(testPwMD5), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +507,7 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		m(&cfg)
 	}
 	e := echo.New()
-	Register(e, NewServer(f, cfg, nil, slog.New(slog.DiscardHandler)))
+	Register(e, NewServer(f, cfg, nil, slog.New(slog.DiscardHandler), store))
 	return &harness{t: t, db: f, cfg: cfg, e: e}
 }
 
@@ -1225,7 +1232,9 @@ func TestBeatmapOfficialAPICache(t *testing.T) {
 	if tokenCalls != 1 {
 		t.Fatalf("tokenCalls = %d, want 1", tokenCalls)
 	}
-	if !slices.Equal(apiCalls, []string{"/api/v2/beatmaps/lookup?checksum=" + md5A, "/api/v2/beatmapsets/800"}) {
+	// The ranked map's leaderboard is requested from Bancho too; its 404 falls back to the empty local board.
+	if !slices.Equal(apiCalls, []string{"/api/v2/beatmaps/lookup?checksum=" + md5A, "/api/v2/beatmapsets/800",
+		"/api/v2/beatmaps/801/scores?legacy_only=1&mode=osu"}) {
 		t.Fatalf("apiCalls = %v", apiCalls)
 	}
 	// Sibling difficulty from /beatmapsets/800 is cached too.
@@ -1253,6 +1262,197 @@ func TestBeatmapOfficialAPICache(t *testing.T) {
 	expect(t, h.get(scoresURL(strings.Repeat("5", 32), "unknown.osu", "")), http.StatusOK, "-1|false")
 	if mirrorHits != 0 {
 		t.Fatalf("mirrorHits = %d, want 0", mirrorHits)
+	}
+}
+
+// officialScoresServer serves canned /api/v2/beatmaps/{id}/scores responses
+// and records every scores request URI.
+type officialScoresServer struct {
+	*httptest.Server
+	mu     sync.Mutex
+	calls  []string
+	status int
+	body   string
+}
+
+func newOfficialScoresServer(t *testing.T, body string) *officialScoresServer {
+	o := &officialScoresServer{status: http.StatusOK, body: body}
+	o.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth/token" {
+			fmt.Fprint(w, `{"token_type":"Bearer","expires_in":86400,"access_token":"tok"}`)
+			return
+		}
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if !strings.HasSuffix(r.URL.Path, "/scores") {
+			t.Errorf("unexpected official request %s", r.URL.RequestURI())
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		o.calls = append(o.calls, r.URL.RequestURI())
+		w.WriteHeader(o.status)
+		fmt.Fprint(w, o.body)
+	}))
+	t.Cleanup(o.Close)
+	return o
+}
+
+func (o *officialScoresServer) takeCalls() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	calls := o.calls
+	o.calls = nil
+	return calls
+}
+
+const officialScoresBody = `{"scores":[
+	{"id":4567890123456,"user_id":124493,"score":132408001,"max_combo":2385,"perfect":true,
+	 "mods":["HD","NC","PF"],"created_at":"2024-05-31T16:08:37Z",
+	 "statistics":{"count_50":0,"count_100":3,"count_300":1980,"count_miss":0,"count_katu":null,"count_geki":null},
+	 "user":{"id":124493,"username":"Cookiezi"}},
+	{"id":3000000001,"user_id":2,"score":50000000,"max_combo":2000,"perfect":false,
+	 "mods":[],"created_at":"2023-01-02T03:04:05+09:00",
+	 "statistics":{"count_50":1,"count_100":20,"count_300":1900,"count_miss":2,"count_katu":5,"count_geki":250},
+	 "user":null}]}`
+
+const (
+	officialLine1 = "4567890123456|Cookiezi|132408001|2385|0|3|1980|0|0|0|1|17000|124493|1|1717171717|0"
+	officialLine2 = "3000000001||50000000|2000|1|20|1900|2|5|250|0|0|2|2|1672596245|0"
+	scoresHeader  = "\n0\nxi - FREEDOM DiVE [FOUR DIMENSIONS]\n0.0\n"
+)
+
+func officialHarness(t *testing.T, body string) (*harness, *officialScoresServer) {
+	return officialHarnessWithStore(t, body, nil)
+}
+
+func officialHarnessWithStore(t *testing.T, body string, store cache.Store) (*harness, *officialScoresServer) {
+	o := newOfficialScoresServer(t, body)
+	h := newHarnessWithStore(t, store, func(c *config.Config) {
+		c.OfficialOsuURL = o.URL
+		c.OsuAPIClientID = "42"
+		c.OsuAPIClientSecret = "top-secret"
+	})
+	return h, o
+}
+
+func TestGetScoresOfficial(t *testing.T) {
+	h, o := officialHarness(t, officialScoresBody)
+	const scoresPath = "/api/v2/beatmaps/129891/scores?"
+
+	// HD|NC|PF from Bancho becomes HD|DT|NC|SD|PF (8|64|512|32|16384 = 17000).
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK,
+		"2|false|129891|39804|2|0|"+scoresHeader+"\n"+officialLine1+"\n"+officialLine2)
+	if got := o.takeCalls(); !slices.Equal(got, []string{scoresPath + "legacy_only=1&mode=osu"}) {
+		t.Fatalf("calls = %v", got)
+	}
+
+	// Mod leaderboard: nomod asks for NM; NC drops the implied DT.
+	h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "v=1", "v=2", 1))
+	h.get(strings.NewReplacer("v=1", "v=2", "mods=0", "mods=584").Replace(scoresURL(mapMD5, mapFilename, "")))
+	want := []string{
+		scoresPath + "legacy_only=1&mode=osu&mods%5B%5D=NM",
+		scoresPath + "legacy_only=1&mode=osu&mods%5B%5D=HD&mods%5B%5D=NC",
+	}
+	if got := o.takeCalls(); !slices.Equal(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+
+	// Taiko maps to the "taiko" ruleset.
+	h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "m=0", "m=1", 1))
+	if got := o.takeCalls(); !slices.Equal(got, []string{scoresPath + "legacy_only=1&mode=taiko"}) {
+		t.Fatalf("calls = %v", got)
+	}
+
+	// The local personal best is ranked against the official scores.
+	h.db.scores = []sqlc.Score{{ID: 77, MapMd5: mapMD5, UserID: 1001, Score: 60000000, MaxCombo: 1500,
+		N300: 1800, Mods: 8, Status: 2, PlayedAt: time.Unix(1717000000, 0)}}
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK,
+		"2|false|129891|39804|2|0|"+scoresHeader+
+			"77|cookiezi|60000000|1500|0|0|1800|0|0|0|0|8|1001|2|1717000000|1\n"+officialLine1+"\n"+officialLine2)
+	o.takeCalls()
+
+	// s=1 skips the leaderboard entirely.
+	expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "&s=0", "&s=1", 1)), http.StatusOK,
+		"2|false|129891|39804|0|0|"+scoresHeader+"\n")
+	if got := o.takeCalls(); len(got) != 0 {
+		t.Fatalf("s=1 called official: %v", got)
+	}
+}
+
+func TestGetScoresOfficialStaysLocal(t *testing.T) {
+	h, o := officialHarness(t, officialScoresBody)
+	local := "77|cookiezi|60000000|1500|0|0|1800|0|0|0|0|0|1001|%d|1717000000|1"
+	h.db.scores = []sqlc.Score{{ID: 77, MapMd5: mapMD5, UserID: 1001, Score: 60000000, MaxCombo: 1500,
+		N300: 1800, Status: 2, PlayedAt: time.Unix(1717000000, 0)}}
+	localBoard := "2|false|129891|39804|1|0|" + scoresHeader + fmt.Sprintf(local, 1) + "\n" + fmt.Sprintf(local, 1)
+
+	// Friends and country need a user token, so they stay local.
+	for _, v := range []string{"v=3", "v=4"} {
+		expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "v=1", v, 1)), http.StatusOK, localBoard)
+	}
+	// Relax and Autopilot have no official leaderboard.
+	for _, mods := range []string{"mods=128", "mods=8192"} {
+		expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "mods=0", mods, 1)), http.StatusOK,
+			"2|false|129891|39804|0|0|"+scoresHeader+"\n")
+	}
+	if got := o.takeCalls(); len(got) != 0 {
+		t.Fatalf("official called: %v", got)
+	}
+
+	// An official API failure falls back to the local leaderboard.
+	o.status = http.StatusBadGateway
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, localBoard)
+	if got := o.takeCalls(); len(got) != 1 {
+		t.Fatalf("calls = %v", got)
+	}
+	// So does a malformed body.
+	o.status, o.body = http.StatusOK, "not json"
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, localBoard)
+}
+
+func TestOfficialModConversion(t *testing.T) {
+	for _, tc := range []struct {
+		mods     int32
+		acronyms []string
+	}{
+		{0, []string{"NM"}},
+		{8 | 64, []string{"HD", "DT"}},
+		{8 | 64 | 512, []string{"HD", "NC"}},
+		{32 | 16384, []string{"PF"}},
+		{1 << 15, []string{"4K"}},
+		{1<<29 | 1<<30, []string{"V2", "MR"}},
+	} {
+		if got := modsToAcronyms(tc.mods); !slices.Equal(got, tc.acronyms) {
+			t.Errorf("modsToAcronyms(%d) = %v, want %v", tc.mods, got, tc.acronyms)
+		}
+		if tc.mods != 0 {
+			if got := acronymsToMods(tc.acronyms); got != tc.mods {
+				t.Errorf("acronymsToMods(%v) = %d, want %d", tc.acronyms, got, tc.mods)
+			}
+		}
+	}
+	if got := acronymsToMods([]string{"NM", "CL", "HD"}); got != 8 {
+		t.Errorf("unknown acronyms: got %d, want 8", got)
+	}
+}
+
+func TestParseOfficialScoresCaps(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"scores":[`)
+	for i := range leaderboardSize + 5 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"id":%d,"user_id":1,"score":1,"mods":[],"statistics":{}}`, i)
+	}
+	b.WriteString("]}")
+	entries, err := parseOfficialScores([]byte(b.String()))
+	if err != nil || len(entries) != leaderboardSize {
+		t.Fatalf("len = %d, err = %v", len(entries), err)
+	}
+	// Missing created_at formats as 0, not time.Time{}.Unix() (-62135596800).
+	if got := formatScoreLine(entries[0], 1); got != "0||1|0|0|0|0|0|0|0|0|0|1|1|0|0" {
+		t.Fatalf("zero timestamp line = %q", got)
 	}
 }
 
@@ -1379,4 +1579,115 @@ func TestGetBeatmapInfoUsesSessionMode(t *testing.T) {
 	sess.Mode = 7 // out of range falls back to osu!
 	h.db.sessions[1001] = sess
 	expect(t, info(), http.StatusOK, "0|129891|39804|"+mapMD5+"|1|SH|N|N|N")
+}
+
+// fakeStore is an in-memory cache.Store that records TTLs and can inject errors.
+type fakeStore struct {
+	mu     sync.Mutex
+	data   map[string][]byte
+	ttls   map[string]time.Duration
+	getErr error
+	setErr error
+	sets   int
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{data: map[string][]byte{}, ttls: map[string]time.Duration{}}
+}
+
+func (f *fakeStore) Get(_ context.Context, key string) ([]byte, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return nil, false, f.getErr
+	}
+	v, ok := f.data[key]
+	return v, ok, nil
+}
+
+func (f *fakeStore) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sets++
+	if f.setErr != nil {
+		return f.setErr
+	}
+	f.data[key] = value
+	f.ttls[key] = ttl
+	return nil
+}
+
+func TestGetScoresOfficialCached(t *testing.T) {
+	store := newFakeStore()
+	h, o := officialHarnessWithStore(t, officialScoresBody, store)
+	want := "2|false|129891|39804|2|0|" + scoresHeader + "\n" + officialLine1 + "\n" + officialLine2
+	const key = officialLeaderboardCachePrefix + "/beatmaps/129891/scores?legacy_only=1&mode=osu"
+
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, want)
+	if got := o.takeCalls(); len(got) != 1 {
+		t.Fatalf("calls = %v", got)
+	}
+	if string(store.data[key]) != officialScoresBody || store.ttls[key] != 60*time.Second {
+		t.Fatalf("cached %q ttl %v; keys %v", store.data[key], store.ttls[key], store.ttls)
+	}
+
+	// A hit serves the identical leaderboard without touching the API.
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, want)
+	if got := o.takeCalls(); len(got) != 0 {
+		t.Fatalf("cache hit called official: %v", got)
+	}
+
+	// Mode and mod filters use their own keys.
+	h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "m=0", "m=1", 1))
+	h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "v=1", "v=2", 1))
+	h.get(strings.NewReplacer("v=1", "v=2", "mods=0", "mods=584").Replace(scoresURL(mapMD5, mapFilename, "")))
+	if got := o.takeCalls(); len(got) != 3 {
+		t.Fatalf("calls = %v", got)
+	}
+	if len(store.data) != 4 {
+		t.Fatalf("keys = %v", store.ttls)
+	}
+}
+
+func TestGetScoresOfficialCacheFailures(t *testing.T) {
+	want := "2|false|129891|39804|2|0|" + scoresHeader + "\n" + officialLine1 + "\n" + officialLine2
+	const key = officialLeaderboardCachePrefix + "/beatmaps/129891/scores?legacy_only=1&mode=osu"
+
+	t.Run("get and set errors", func(t *testing.T) {
+		store := newFakeStore()
+		store.getErr, store.setErr = errors.New("get down"), errors.New("set down")
+		h, o := officialHarnessWithStore(t, officialScoresBody, store)
+		for range 2 {
+			expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, want)
+		}
+		if got := o.takeCalls(); len(got) != 2 || store.sets != 2 {
+			t.Fatalf("calls = %v, sets = %d", got, store.sets)
+		}
+	})
+
+	t.Run("corrupt entry", func(t *testing.T) {
+		store := newFakeStore()
+		store.data[key] = []byte("garbage")
+		h, o := officialHarnessWithStore(t, officialScoresBody, store)
+		expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, want)
+		if got := o.takeCalls(); len(got) != 1 {
+			t.Fatalf("calls = %v", got)
+		}
+		if string(store.data[key]) != officialScoresBody {
+			t.Fatalf("corrupt entry not replaced: %q", store.data[key])
+		}
+	})
+
+	t.Run("malformed API response not cached", func(t *testing.T) {
+		store := newFakeStore()
+		h, o := officialHarnessWithStore(t, "not json", store)
+		h.db.scores = []sqlc.Score{{ID: 77, MapMd5: mapMD5, UserID: 1001, Score: 60000000, Status: 2,
+			PlayedAt: time.Unix(1717000000, 0)}}
+		if rec := h.get(scoresURL(mapMD5, mapFilename, "")); rec.Code != http.StatusOK {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		if got := o.takeCalls(); len(got) != 1 || store.sets != 0 || len(store.data) != 0 {
+			t.Fatalf("calls = %v, sets = %d, data = %v", got, store.sets, store.data)
+		}
+	})
 }

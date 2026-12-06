@@ -19,6 +19,7 @@ import (
 
 	osuapi "github.com/heisannn/bonsai/internal/api/osu"
 	"github.com/heisannn/bonsai/internal/auth"
+	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 )
@@ -33,6 +34,7 @@ type Server struct {
 	cfg      config.Config
 	client   *http.Client
 	logger   *slog.Logger
+	cache    cache.Store
 	now      func() time.Time
 	osuToken osuTokenCache
 }
@@ -40,15 +42,16 @@ type Server struct {
 var _ osuapi.ServerInterface = (*Server)(nil)
 
 // NewServer builds a Server. client is used for beatmap mirror requests;
-// nil means http.DefaultClient.
-func NewServer(q sqlc.Querier, cfg config.Config, client *http.Client, logger *slog.Logger) *Server {
+// nil means http.DefaultClient. store caches official leaderboards; nil
+// disables caching.
+func NewServer(q sqlc.Querier, cfg config.Config, client *http.Client, logger *slog.Logger, store cache.Store) *Server {
 	if client == nil {
 		client = http.DefaultClient
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{q: q, cfg: cfg, client: client, logger: logger, now: time.Now}
+	return &Server{q: q, cfg: cfg, client: client, logger: logger, cache: store, now: time.Now}
 }
 
 // Register mounts every osu.* route on e.

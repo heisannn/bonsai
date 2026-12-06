@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/samber/do/v2"
 
+	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
@@ -36,7 +37,11 @@ func ProvideServer(i do.Injector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewServer(q, cfg, client, logger), nil
+	store, err := do.Invoke[cache.Store](i)
+	if err != nil {
+		return nil, err
+	}
+	return NewServer(q, cfg, client, logger, store), nil
 }
 
 // ProvideRoutes mounts the osu.* handlers.

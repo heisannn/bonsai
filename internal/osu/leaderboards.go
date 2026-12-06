@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -40,18 +41,53 @@ func leaderboardMode(mode int, mods int32) (int16, int32) {
 	return int16(mode), mods
 }
 
-func formatScoreLine(sc sqlc.Score, name string, orderByPp bool, rank int32) string {
+// leaderboardEntry is one leaderboard line, from the local DB or Bancho.
+// Value is the score for vanilla and rounded pp for RX/AP.
+type leaderboardEntry struct {
+	ID        int64
+	UserID    int32
+	UserName  string
+	Value     int64
+	MaxCombo  int32
+	N50       int32
+	N100      int32
+	N300      int32
+	Nmiss     int32
+	Nkatu     int32
+	Ngeki     int32
+	Perfect   bool
+	Mods      int32
+	PlayedAt  time.Time
+	HasReplay bool
+}
+
+func entryFromLocalScore(sc sqlc.Score, name string, orderByPp bool) leaderboardEntry {
 	value := sc.Score
 	if orderByPp {
 		value = int64(math.Round(sc.Pp))
 	}
-	perfect := 0
-	if sc.Perfect {
+	return leaderboardEntry{
+		ID: sc.ID, UserID: sc.UserID, UserName: name, Value: value, MaxCombo: sc.MaxCombo,
+		N50: sc.N50, N100: sc.N100, N300: sc.N300, Nmiss: sc.Nmiss, Nkatu: sc.Nkatu, Ngeki: sc.Ngeki,
+		Perfect: sc.Perfect, Mods: sc.Mods, PlayedAt: sc.PlayedAt, HasReplay: true,
+	}
+}
+
+func formatScoreLine(e leaderboardEntry, rank int32) string {
+	perfect, replay := 0, 0
+	if e.Perfect {
 		perfect = 1
 	}
-	return fmt.Sprintf("%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|1",
-		sc.ID, name, value, sc.MaxCombo, sc.N50, sc.N100, sc.N300, sc.Nmiss, sc.Nkatu, sc.Ngeki,
-		perfect, sc.Mods, sc.UserID, rank, sc.PlayedAt.Unix())
+	if e.HasReplay {
+		replay = 1
+	}
+	var playedAt int64
+	if !e.PlayedAt.IsZero() {
+		playedAt = e.PlayedAt.Unix()
+	}
+	return fmt.Sprintf("%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
+		e.ID, e.UserName, e.Value, e.MaxCombo, e.N50, e.N100, e.N300, e.Nmiss, e.Nkatu, e.Ngeki,
+		perfect, e.Mods, e.UserID, rank, playedAt, replay)
 }
 
 // GetScores handles GET /web/osu-osz2-getscores.php.
@@ -94,49 +130,75 @@ func (s *Server) GetScores(c *echo.Context, params osuapi.GetScoresParams) error
 	}
 
 	orderByPp := mode >= 4
-	var rows []sqlc.ListMapLeaderboardRow
+	var entries []leaderboardEntry
+	fromOfficial := false
 	if !params.S {
-		lp := sqlc.ListMapLeaderboardParams{
-			MapMd5: bm.Md5, Mode: mode, ViewerID: user.ID, OrderByPp: orderByPp, MaxRows: leaderboardSize,
+		if s.canFetchOfficialLeaderboard(mode, params.V) {
+			official, err := s.fetchOfficialLeaderboard(ctx, bm.ID, mode, params.V, mods)
+			if err == nil {
+				entries, fromOfficial = official, true
+			} else {
+				s.logger.Warn("official leaderboard fetch failed", "beatmap_id", bm.ID, "mode", mode, "err", err)
+			}
 		}
-		switch params.V {
-		case leaderboardMods:
-			lp.Mods = &mods
-		case leaderboardFriends:
-			lp.FriendsOnly = true
-		case leaderboardCountry:
-			lp.Country = &user.Country
-		}
-		if rows, err = s.q.ListMapLeaderboard(ctx, lp); err != nil {
-			return err
+		if !fromOfficial {
+			lp := sqlc.ListMapLeaderboardParams{
+				MapMd5: bm.Md5, Mode: mode, ViewerID: user.ID, OrderByPp: orderByPp, MaxRows: leaderboardSize,
+			}
+			switch params.V {
+			case leaderboardMods:
+				lp.Mods = &mods
+			case leaderboardFriends:
+				lp.FriendsOnly = true
+			case leaderboardCountry:
+				lp.Country = &user.Country
+			}
+			rows, err := s.q.ListMapLeaderboard(ctx, lp)
+			if err != nil {
+				return err
+			}
+			for _, row := range rows {
+				entries = append(entries, entryFromLocalScore(row.Score, row.UserName, orderByPp))
+			}
 		}
 	}
 
 	lines := []string{
-		fmt.Sprintf("%d|false|%d|%d|%d|0|", bm.Status, bm.ID, bm.SetID, len(rows)),
+		fmt.Sprintf("%d|false|%d|%d|%d|0|", bm.Status, bm.ID, bm.SetID, len(entries)),
 		fmt.Sprintf("0\n%s\n%s", fullName(set, bm), pyFloat(avg)),
 	}
-	if len(rows) == 0 {
+	if len(entries) == 0 {
 		return text(c, strings.Join(append(lines, "", ""), "\n"))
 	}
 
 	best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: user.ID, MapMd5: bm.Md5, Mode: mode})
 	switch {
 	case err == nil:
-		rank, err := s.q.GetScoreRank(ctx, sqlc.GetScoreRankParams{
-			MapMd5: bm.Md5, Mode: mode, OrderByPp: orderByPp, Pp: best.Pp, Score: best.Score,
-		})
-		if err != nil {
-			return err
+		var rank int32
+		if fromOfficial {
+			// Official leaderboards are vanilla only, so they rank by score.
+			rank = 1
+			for _, e := range entries {
+				if e.Value > best.Score {
+					rank++
+				}
+			}
+		} else {
+			rank, err = s.q.GetScoreRank(ctx, sqlc.GetScoreRankParams{
+				MapMd5: bm.Md5, Mode: mode, OrderByPp: orderByPp, Pp: best.Pp, Score: best.Score,
+			})
+			if err != nil {
+				return err
+			}
 		}
-		lines = append(lines, formatScoreLine(best, user.Name, orderByPp, rank))
+		lines = append(lines, formatScoreLine(entryFromLocalScore(best, user.Name, orderByPp), rank))
 	case isNotFound(err):
 		lines = append(lines, "")
 	default:
 		return err
 	}
-	for i, row := range rows {
-		lines = append(lines, formatScoreLine(row.Score, row.UserName, orderByPp, int32(i+1)))
+	for i, e := range entries {
+		lines = append(lines, formatScoreLine(e, int32(i+1)))
 	}
 	return text(c, strings.Join(lines, "\n"))
 }
