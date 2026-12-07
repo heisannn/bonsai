@@ -16,10 +16,11 @@ Go で実装する osu! stable 向けプライベートサーバーです。
 
 - Go 1.27.4
 
-[mise](https://mise.jdx.dev/) を使用している場合は、以下で Go のバージョンをセットアップできます。
+[mise](https://mise.jdx.dev/) を使用している場合は、以下で Go と [hk](https://hk.jdx.dev/)（Git hooks）をセットアップできます。
 
 ```bash
 mise install
+mise exec -- hk install --mise
 ```
 
 ## 起動

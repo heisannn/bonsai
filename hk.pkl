@@ -1,0 +1,42 @@
+amends "package://github.com/jdx/hk/releases/download/v1.53.0/hk@1.53.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v1.53.0/hk@1.53.0#/Builtins.pkl"
+
+local linters = new Mapping<String, Step> {
+    ["check-merge-conflict"] = Builtins.check_merge_conflict
+    ["newlines"] = (Builtins.newlines) {
+        exclude = List("**/testdata/**")
+    }
+    ["trailing-whitespace"] = (Builtins.trailing_whitespace) {
+        exclude = List("**/testdata/**")
+    }
+    ["go-fmt"] = Builtins.go_fmt
+    ["golangci-lint"] = (Builtins.golangci_lint) {
+        glob = List("**/*.go", ".golangci.yml")
+        check = "CGO_ENABLED=0 go tool golangci-lint run --fix=false ./..."
+        fix = "CGO_ENABLED=0 go tool golangci-lint run --fix ./..."
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps = linters
+    }
+    ["pre-push"] {
+        steps {
+            ["go-test"] {
+                glob = List("**/*.go", "go.mod", "go.sum")
+                workspace_indicator = "go.mod"
+                check = "go test -race ./..."
+            }
+        }
+    }
+    ["fix"] {
+        fix = true
+        steps = linters
+    }
+    ["check"] {
+        steps = linters
+    }
+}
