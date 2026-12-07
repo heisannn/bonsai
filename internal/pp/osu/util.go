@@ -155,7 +155,7 @@ func downHeap[T any](keys []T, i, n int, cmp func(a, b T) int) {
 		if child < n && cmp(keys[child-1], keys[child]) < 0 {
 			child++
 		}
-		if !(cmp(d, keys[child-1]) < 0) {
+		if cmp(d, keys[child-1]) >= 0 {
 			break
 		}
 		keys[i-1] = keys[child-1]

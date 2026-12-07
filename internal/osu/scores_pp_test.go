@@ -88,7 +88,7 @@ func newOSUFileServer(t *testing.T) *osuFileServer {
 			http.NotFound(w, r)
 			return
 		}
-		w.Write(data)
+		_, _ = w.Write(data)
 	}))
 	t.Cleanup(o.Close)
 	return o

@@ -18,12 +18,12 @@ func Build(pkgs ...func(do.Injector)) (*do.RootScope, *echo.Echo, error) {
 	injector := do.New(pkgs...)
 	e, err := do.Invoke[*echo.Echo](injector)
 	if err != nil {
-		injector.Shutdown()
+		_ = injector.Shutdown()
 		return nil, nil, err
 	}
 	register, err := do.Invoke[httpserver.RouteRegistrar](injector)
 	if err != nil {
-		injector.Shutdown()
+		_ = injector.Shutdown()
 		return nil, nil, err
 	}
 	register(e)
@@ -45,7 +45,7 @@ func Run(ctx context.Context, service string, pkgs ...func(do.Injector)) error {
 	}
 	logger, err := do.Invoke[*slog.Logger](injector)
 	if err != nil {
-		injector.Shutdown()
+		_ = injector.Shutdown()
 		return err
 	}
 	slog.SetDefault(logger)

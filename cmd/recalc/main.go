@@ -53,7 +53,7 @@ func run(ctx context.Context, opts osu.RecalcOptions) error {
 		func(i do.Injector) { do.ProvideValue(i, httpserver.ServiceName("recalc")) },
 		config.Package, httpserver.Package, db.Package, cache.Package, ppy.Package, osu.Package,
 	)
-	defer injector.Shutdown()
+	defer func() { _ = injector.Shutdown() }()
 	logger, err := do.Invoke[*slog.Logger](injector)
 	if err != nil {
 		return err

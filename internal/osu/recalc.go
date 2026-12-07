@@ -282,14 +282,14 @@ func (d *dryRunQuerier) ListUserBestScores(ctx context.Context, p sqlc.ListUserB
 	}
 	d.mu.Unlock()
 	for _, id := range promoted {
-		sc, err := d.Querier.GetScore(ctx, id)
+		sc, err := d.GetScore(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		if sc.UserID != p.UserID || sc.Mode != p.Mode || slices.ContainsFunc(best, func(b sqlc.Score) bool { return b.ID == id }) {
 			continue
 		}
-		bm, err := d.Querier.GetBeatmapByMD5(ctx, sc.MapMd5)
+		bm, err := d.GetBeatmapByMD5(ctx, sc.MapMd5)
 		if err != nil {
 			return nil, err
 		}

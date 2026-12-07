@@ -84,7 +84,7 @@ func downHeap[T any](keys []T, i, n, lo int, compare func(a, b T) int) {
 		if child < n && compare(keys[lo+child-1], keys[lo+child]) < 0 {
 			child++
 		}
-		if !(compare(d, keys[lo+child-1]) < 0) {
+		if compare(d, keys[lo+child-1]) >= 0 {
 			break
 		}
 		keys[lo+i-1] = keys[lo+child-1]

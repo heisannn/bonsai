@@ -338,7 +338,7 @@ func (g *sliderGenerator) generateHoldAndNormalNotes(startTime int) *pattern {
 	notHold := func(c int) bool { return c != holdColumn }
 
 	for i := 0; i <= g.spanCount; i++ {
-		if !(ignoreHead && startTime == g.startTime) {
+		if !ignoreHead || startTime != g.startTime {
 			for range noteCount {
 				nextColumn = g.findAvailableColumn(nextColumn, findOpts{validation: notHold}, rowPattern)
 				g.addToPattern(rowPattern, nextColumn, startTime, startTime)

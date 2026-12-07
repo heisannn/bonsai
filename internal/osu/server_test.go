@@ -583,7 +583,9 @@ func multipartRequest(t *testing.T, target string, parts []part) *http.Request {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pw.Write(p.data)
+		if _, err := pw.Write(p.data); err != nil {
+			t.Fatal(err)
+		}
 	}
 	w.Close()
 	req := httptest.NewRequest(http.MethodPost, target, &buf)
@@ -599,9 +601,15 @@ func pngBytes() []byte {
 func TestGetScreenshot(t *testing.T) {
 	h := newHarness(t)
 	dir := filepath.Join(h.cfg.DataDir, "screenshots")
-	os.MkdirAll(dir, 0o755)
-	os.WriteFile(filepath.Join(dir, "aB3_x-Yz.png"), pngBytes(), 0o644)
-	os.WriteFile(filepath.Join(h.cfg.DataDir, "secret.png"), []byte("secret"), 0o644)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "aB3_x-Yz.png"), pngBytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.cfg.DataDir, "secret.png"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	rec := h.get("/ss/aB3_x-Yz.png")
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), pngBytes()) || rec.Header().Get("Content-Type") != "image/png" {
@@ -1046,7 +1054,7 @@ func TestDirectSearch(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		w.Write([]byte(`[
+		_, _ = w.Write([]byte(`[
 		  {"SetID":39804,"Artist":"x|i","Title":"FREEDOM DiVE","Creator":"Nakagawa-Kanon","RankedStatus":1,
 		   "LastUpdate":"2014-05-18T15:41:48","HasVideo":false,"ChildrenBeatmaps":[
 		     {"DifficultyRating":7.04,"DiffName":"FOUR DIMENSIONS","CS":4,"OD":8,"AR":9,"HP":6,"Mode":0},
@@ -1325,7 +1333,7 @@ func newOfficialScoresServer(t *testing.T, body string) *officialScoresServer {
 			o.calls = append(o.calls, r.URL.RequestURI())
 			if osr, ok := o.replays[r.URL.Path]; ok {
 				w.Header().Set("Content-Type", "application/x-osu-replay")
-				w.Write(osr)
+				_, _ = w.Write(osr)
 				return
 			}
 			w.WriteHeader(o.replayStatus)
@@ -1574,7 +1582,7 @@ func TestCommentColourSupporterOnly(t *testing.T) {
 // Finding 11: sets with an empty difficulty list are skipped.
 func TestDirectSearchEmptyChildren(t *testing.T) {
 	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`[{"SetID":1,"Artist":"a","Title":"b","Creator":"c","RankedStatus":1,"LastUpdate":"","HasVideo":false,"ChildrenBeatmaps":[]}]`))
+		_, _ = w.Write([]byte(`[{"SetID":1,"Artist":"a","Title":"b","Creator":"c","RankedStatus":1,"LastUpdate":"","HasVideo":false,"ChildrenBeatmaps":[]}]`))
 	}))
 	defer mirror.Close()
 	h := newHarness(t, func(c *config.Config) { c.MirrorSearchURL = mirror.URL })
@@ -2087,8 +2095,12 @@ func TestGetReplayOfficial(t *testing.T) {
 	t.Run("local score skips bancho", func(t *testing.T) {
 		local := []byte("local frames")
 		h.db.scores = []sqlc.Score{{ID: 77, MapMd5: mapMD5, UserID: 1001, Status: 2}}
-		os.MkdirAll(filepath.Join(h.cfg.DataDir, "replays"), 0o755)
-		os.WriteFile(filepath.Join(h.cfg.DataDir, "replays", "77.osr"), local, 0o644)
+		if err := os.MkdirAll(filepath.Join(h.cfg.DataDir, "replays"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.cfg.DataDir, "replays", "77.osr"), local, 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if rec := h.get(replayURL(0, 77)); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), local) || h.db.replayViews != 1 {
 			t.Fatalf("local: %d %q views=%d", rec.Code, rec.Body.String(), h.db.replayViews)
 		}

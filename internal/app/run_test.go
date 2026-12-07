@@ -72,7 +72,7 @@ func TestHealthzReflectsHealthcheckers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { injector.Shutdown() })
+			t.Cleanup(func() { _ = injector.Shutdown() })
 			if code, body := healthz(t, e); code != tc.wantCode || body != tc.wantBody {
 				t.Fatalf("got %d %q, want %d %q", code, body, tc.wantCode, tc.wantBody)
 			}

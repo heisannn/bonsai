@@ -212,7 +212,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	}
 	privs := auth.Privileges(user.Privileges)
 	isTourney := req.Stream == "tourney"
-	if isTourney && !(privs.Has(auth.PrivSupporter) && privs.Has(auth.PrivUnrestricted)) {
+	if isTourney && (!privs.Has(auth.PrivSupporter) || !privs.Has(auth.PrivUnrestricted)) {
 		return "no", protocol.UserID(-1), nil
 	}
 

@@ -6,7 +6,7 @@ OSU_DIR := $(OSU_APP)/Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppD
 DEV_DOMAIN ?= bonsai-dev.orb.local
 PROD_DOMAIN ?= cactus.foundation
 
-.PHONY: help up down logs ps prod-up prod-down prod-logs prod-ps dev official client-local client-prod client-official client-status generate test recalc
+.PHONY: help up down logs ps prod-up prod-down prod-logs prod-ps dev official client-local client-prod client-official client-status generate lint test recalc
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -70,6 +70,9 @@ client-status: ## Show current osu-stable.app server target
 
 generate: ## Regenerate OpenAPI and sqlc code
 	go generate ./...
+
+lint: ## Run golangci-lint
+	CGO_ENABLED=0 go tool golangci-lint run ./...
 
 test: ## Run Go unit tests with race detector
 	go test -race ./...

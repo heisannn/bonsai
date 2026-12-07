@@ -102,7 +102,7 @@ func writeFileAtomic(dir, name string, data []byte) error {
 		werr = root.Rename(tmpName, name)
 	}
 	if werr != nil {
-		root.Remove(tmpName)
+		_ = root.Remove(tmpName)
 	}
 	return werr
 }

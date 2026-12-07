@@ -80,7 +80,7 @@ func (f *fakeBancho) serve(w http.ResponseWriter, r *http.Request) {
 			"beatmap":{"id":55,"checksum":"0123456789abcdef0123456789abcdef"}}]`)
 	case r.URL.Path == "/api/v2/scores/taiko/9001/download":
 		w.Header().Set("Content-Type", "application/x-osu-replay")
-		w.Write([]byte("\x01osr\x00bytes"))
+		_, _ = w.Write([]byte("\x01osr\x00bytes"))
 	case r.URL.Path == "/api/v2/rankings/osu/performance":
 		page, err := strconv.Atoi(r.URL.Query().Get("cursor[page]"))
 		if err != nil || page < 1 || page > rankingLastPage {
