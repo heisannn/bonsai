@@ -8,8 +8,8 @@ Account registration and Bancho login let a new osu! stable player validate and 
 - `account-register` creates a user account and 12 mode stats rows (`check=0`) and rejects duplicate usernames.
 - `bancho-login` authenticates with username + password MD5, returns a UUID `cho-token`, and emits `PROTOCOL_VERSION` (19), `USER_ID`, `PRIVILEGES`, `NOTIFICATION`, auto-joined channels (`#announce`, `#osu`), `USER_PRESENCE`, and `USER_STATS`.
 - `bancho-login-reject` returns `cho-token: incorrect-credentials` and `USER_ID: -1` for wrong credentials while keeping HTTP 200.
-- `bancho-status-pages` shows the logged-in player on `GET /` and `GET /online`.
-- `bancho-logout` removes the session after the 1-second logout grace window so subsequent polls receive `RESTART`.
+- `bancho-status-pages` shows the online player count on `GET /` and lists logged-in players as `(id): <safe_name>` on `GET /online`.
+- `bancho-logout` removes the session after the 1-second logout grace window so subsequent polls receive `NOTIFICATION` + `RESTART`.
 
 ## How to get to it (user POV)
 
@@ -32,12 +32,13 @@ Preconditions:
 - **Reject duplicate registration.** Re-submit `Alice` with `check=0`. Run `control-bonsai http --run-id "$BONSAI_VERIFY_RUN_ID" --host osu --method POST --path /users --form 'user[username]=Alice' --form 'user[user_email]=alice2@example.com' --form 'user[password]=Password123' --form check=0 --out "$EV/register-dup.json"`. Status is `400` and JSON body contains `form_error.user.username`.
 - **Reject wrong Bancho password.** Attempt login with a bad password. Run `control-bonsai bancho-login --run-id "$BONSAI_VERIFY_RUN_ID" --user Alice --password WrongPassword1 --out "$EV/login-bad.json"`. Status is `200`, `cho_token` is `incorrect-credentials`, and packets include `USER_ID` with `user_id: -1`.
 - **Log in to Bancho.** Authenticate `Alice`. Run `control-bonsai bancho-login --run-id "$BONSAI_VERIFY_RUN_ID" --user Alice --password Password123 --out "$EV/login-ok.json"`. Status is `200`, `cho_token` is a UUID, and packets include `PROTOCOL_VERSION` (`19`), `USER_ID` (`> 0`), `PRIVILEGES`, `CHANNEL_INFO` for `#announce` and `#osu`, `CHANNEL_INFO_END`, `USER_PRESENCE`, and `USER_STATS`.
-- **Confirm online presence on status pages.** Run `control-bonsai http --run-id "$BONSAI_VERIFY_RUN_ID" --host c --method GET --path /online --out "$EV/online.json"`. Status is `200` and HTML body contains `alice`. Also run `control-bonsai sql --run-id "$BONSAI_VERIFY_RUN_ID" --out "$EV/db-session.json" "SELECT token, user_id, country FROM bancho_sessions;"` to confirm the session row matches `cho_token`.
-- **Log out cleanly.** Wait 2 seconds (past the 1-second logout grace window), then send `LOGOUT` with `TOKEN=<cho_token>`: run `sleep 2 && control-bonsai bancho-poll --run-id "$BONSAI_VERIFY_RUN_ID" --token "$TOKEN" --send logout --out "$EV/logout.json"`, followed by `control-bonsai bancho-poll --run-id "$BONSAI_VERIFY_RUN_ID" --token "$TOKEN" --send ping --out "$EV/poll-after-logout.json"`. The second poll returns `RESTART`, and `GET /online` no longer lists `alice`.
+- **Confirm online presence on status pages.** Run `control-bonsai http --run-id "$BONSAI_VERIFY_RUN_ID" --host c --method GET --path / --out "$EV/status.json"` (`200`, shows `1 online players` without individual names) and `control-bonsai http --run-id "$BONSAI_VERIFY_RUN_ID" --host c --method GET --path /online --out "$EV/online.json"` (`200`, HTML body contains `(1): alice`). Also run `control-bonsai sql --run-id "$BONSAI_VERIFY_RUN_ID" --out "$EV/db-session.json" "SELECT token, user_id, country FROM bancho_sessions;"` to confirm the session row matches `cho_token`.
+- **Log out cleanly.** Wait 2 seconds (past the 1-second logout grace window), then send `LOGOUT` with `TOKEN=<cho_token>`: run `sleep 2 && control-bonsai bancho-poll --run-id "$BONSAI_VERIFY_RUN_ID" --token "$TOKEN" --send logout --out "$EV/logout.json"`, followed by `control-bonsai bancho-poll --run-id "$BONSAI_VERIFY_RUN_ID" --token "$TOKEN" --send ping --out "$EV/poll-after-logout.json"`. The second poll returns `NOTIFICATION` and `RESTART`, and `GET /online` no longer lists `alice`.
 
 ## Gotchas
 
 - `POST /` on `c.localhost` requires `User-Agent: osu!`; any other User-Agent returns `422`.
-- Passwords must be at least 8 characters and have at least 4 unique characters, or `/users` returns `400`.
+- Passwords must be 8–32 characters, have at least 4 unique characters, and not be on the forbidden list (`password`, `12345678`, etc.), or `/users` returns `400`.
+- Usernames starting with `bancho_` are reserved for Bancho impersonation mode (`400 Disallowed username` on `/users`). Live Bancho impersonation sync requires `OSU_API_CLIENT_ID`/`OSU_API_CLIENT_SECRET` (disabled by `control-bonsai` for offline runs).
 - Bancho ignores `LOGOUT` packets received within 1 second of login (`logoutGrace`). Wait at least 2 seconds before sending `logout`.
 - Logging in a second time with the same account within 10 seconds of the last poll returns `cho-token: user-already-logged-in` instead of replacing the session.

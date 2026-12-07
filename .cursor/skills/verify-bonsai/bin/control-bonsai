@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """control-bonsai: isolated verification harness for bonsai (osu! stable private server).
 
-Drives an isolated Docker Compose instance of bonsai (all 5 services + Caddy + Postgres)
+Drives an isolated Docker Compose instance of bonsai (all 5 services + Caddy + Postgres + Redis)
 without touching the user's running dev stack on port 8080 or osu-stable.app.
 """
 
@@ -29,7 +29,8 @@ COMPOSE_FILE = REPO_ROOT / "compose.yaml"
 RUN_BASE = Path("/tmp/bonsai-verify-run")
 EVIDENCE_BASE = Path("/tmp/bonsai-verify-evidence")
 SUBDOMAINS = ("c", "osu", "b", "a", "assets")
-SERVICES = ("postgres", "bancho", "osu", "beatmaps", "avatars", "assets", "proxy")
+SERVICES = ("postgres", "redis", "bancho", "osu", "beatmaps", "avatars", "assets", "proxy")
+REQUIRED_MIGRATIONS = ("000001_init", "000002_fixes", "000003_impersonation")
 
 # ---------------------------------------------------------------------------
 # Rijndael-256-CBC (32-byte block size) matching internal/osu/rijndael
@@ -405,9 +406,13 @@ def load_state(run_id: str) -> dict[str, Any]:
 def compose_cmd(project: str, extra_env: dict[str, str] | None = None) -> tuple[list[str], dict[str, str]]:
     env = os.environ.copy()
     env.setdefault("DOMAIN", "localhost")
+    # Isolate from repo .env / host external osu! credentials so offline verification is deterministic.
+    env["OSU_API_CLIENT_ID"] = ""
+    env["OSU_API_CLIENT_SECRET"] = ""
+    env["OSU_SESSION_COOKIE"] = ""
     if extra_env:
         env.update(extra_env)
-    return ["docker", "compose", "-p", project, "-f", str(COMPOSE_FILE)], env
+    return ["docker", "compose", "--env-file", os.devnull, "-p", project, "-f", str(COMPOSE_FILE)], env
 
 
 def http_request(
@@ -517,9 +522,10 @@ def cmd_launch(args: argparse.Namespace) -> None:
         if ok:
             try:
                 migs = run_psql(project, "SELECT version FROM schema_migrations ORDER BY version;")
-                if "000001_init" in migs and "000002_fixes" in migs:
+                applied = {m for m in migs.splitlines() if m}
+                if all(req in applied for req in REQUIRED_MIGRATIONS):
                     break
-                last_err = f"migrations not ready: {migs!r}"
+                last_err = f"migrations not ready: {sorted(applied)!r}"
             except Exception as exc:  # noqa: BLE001
                 last_err = str(exc)
         time.sleep(0.5)
@@ -598,9 +604,10 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     try:
         migs = run_psql(project, "SELECT version FROM schema_migrations ORDER BY version;")
         report["migrations"] = [m for m in migs.splitlines() if m]
-        if "000001_init" not in report["migrations"] or "000002_fixes" not in report["migrations"]:
+        missing = [req for req in REQUIRED_MIGRATIONS if req not in report["migrations"]]
+        if missing:
             report["ok"] = False
-            report["errors"].append("missing required schema migrations")
+            report["errors"].append(f"missing required schema migrations: {', '.join(missing)}")
     except Exception as exc:  # noqa: BLE001
         report["ok"] = False
         report["errors"].append(f"db check failed: {exc}")

@@ -5,7 +5,7 @@ Beatmaps, favourites, and ratings let a logged-in player look up local beatmap s
 ## Sub-features
 
 - `beatmap-info` maps local `.osu` filenames to beatmap IDs, statuses, and personal grades via `POST /web/osu-getbeatmapinfo.php`.
-- `beatmap-rate` checks rating eligibility (`ok`), submits a 1-10 rating, and returns `alreadyvoted\n<avg>`.
+- `beatmap-rate` checks rating eligibility (`ok` for status ≥ 2: ranked, approved, qualified, or loved), submits a 1-10 rating, and returns `alreadyvoted\n<avg>` on submit and subsequent checks.
 - `beatmap-favourites` adds a beatmapset to favourites (`Added favourite!`), handles duplicates (`You've already favourited this beatmap!`), and lists saved set IDs.
 - `beatmap-comments` posts and reads timeline comments for `song`, `map`, and `replay` targets.
 - `beatmap-redirects` returns `301` on `b.localhost` to `https://b.ppy.sh/...` and `301` on `osu.localhost/d/{set_id}` to the configured mirror.
@@ -37,4 +37,5 @@ Preconditions:
 
 - `osu-rate.php` uses query param `p` (not `h`) for the password MD5, and returns `401` with body `auth fail` on bad auth.
 - `b.localhost` strips query strings on redirect (`Location` has no `?ignored=1`).
-- `control-bonsai http` does not follow redirects, so external hosts (`b.ppy.sh`, `catboy.best`) are never contacted.
+- `control-bonsai http` does not follow redirects, so external hosts (`b.ppy.sh`, `catboy.best`) are never contacted by the client. For `/d/{id}`, `301` to `catboy.best` requires `OSU_SESSION_COOKIE` to be unset (`control-bonsai` enforces this); if set, `osu` contacts `osu.ppy.sh` server-side and returns `302`.
+- All `/web/*` endpoints require a Bancho session whose `last_seen_at` is within 5 minutes (`SessionTTL`); send `bancho-poll --send ping` if a run stays idle longer.
