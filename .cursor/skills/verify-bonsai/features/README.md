@@ -5,7 +5,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Launch an isolated bonsai stack with `control-bonsai launch --run-id "$BONSAI_VERIFY_RUN_ID"`.
-- Run `control-bonsai doctor --run-id "$BONSAI_VERIFY_RUN_ID"` and require `ok: true`, all 7 containers running, all 5 virtual hosts answering `200 ok` on `/healthz`, both migrations applied, and matching git revision.
+- Run `control-bonsai doctor --run-id "$BONSAI_VERIFY_RUN_ID"` and require `ok: true`, all 8 containers running, all 5 virtual hosts answering `200 ok` on `/healthz`, all 3 migrations (`000001_init`, `000002_fixes`, `000003_impersonation`) applied, and matching git revision.
 - Run `control-bonsai seed --run-id "$BONSAI_VERIFY_RUN_ID" --static-fixtures` when a feature needs the seeded ranked beatmap (`set_id=1001`, `id=2001`, `md5=0123456789abcdef0123456789abcdef`) or static avatar/medal fixtures.
 - Never drive the user's default `bonsai` stack on port `8080` or touch `osu-stable.app`.
 

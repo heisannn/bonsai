@@ -5,7 +5,7 @@ description: "Drive and prove bonsai (Go osu! stable private server across c.*/o
 
 # Verify bonsai
 
-`bonsai` is a Go osu! stable private server composed of 5 HTTP services (`bancho`, `osu`, `beatmaps`, `avatars`, `assets`) fronted by Caddy (`deploy/Caddyfile`) and backed by PostgreSQL 17. Real osu! stable clients route to services by `Host` header (`c.<domain>`, `osu.<domain>`, `b.<domain>`, `a.<domain>`, `assets.<domain>`).
+`bonsai` is a Go osu! stable private server composed of 5 HTTP services (`bancho`, `osu`, `beatmaps`, `avatars`, `assets`) fronted by Caddy (`deploy/Caddyfile`) and backed by PostgreSQL 19 and Redis 7. Real osu! stable clients route to services by `Host` header (`c.<domain>`, `osu.<domain>`, `b.<domain>`, `a.<domain>`, `assets.<domain>`).
 
 Read [`features/README.md`](./features/README.md) before driving the app, then follow the matching feature file as your recipe.
 
@@ -13,7 +13,7 @@ Read [`features/README.md`](./features/README.md) before driving the app, then f
 
 Two instances CAN run side by side using distinct Docker Compose project names and ephemeral host ports.
 
-- **Always** use `control-bonsai launch` (which creates project `bonsai-verify-<run_id>`, isolated Postgres & `/data` volumes, and an ephemeral `127.0.0.1:<port>`).
+- **Always** use `control-bonsai launch` (which creates project `bonsai-verify-<run_id>`, isolated Postgres & `/data` volumes, an ephemeral `127.0.0.1:<port>`, and `--env-file /dev/null` with blank `OSU_API_CLIENT_ID`/`OSU_API_CLIENT_SECRET`/`OSU_SESSION_COOKIE` so host `.env` credentials never leak into the verification stack).
 - **Never** use the default compose project `bonsai`, port `8080`, or `compose.local.yaml` — the user may have a live local dev stack running there.
 - **Never** run `make dev` or `make client-local` during automated verification; those modify `~/Applications/Sikarugir/osu-stable.app/Contents/Info.plist`.
 
@@ -27,9 +27,9 @@ export BONSAI_VERIFY_RUN_ID="run-$(date +%Y%m%d-%H%M%S)"
 ```
 
 Launch waits until:
-1. All 7 containers (`postgres`, `bancho`, `osu`, `beatmaps`, `avatars`, `assets`, `proxy`) are up and healthy (`docker compose ... up -d --build --wait`).
+1. All 8 containers (`postgres`, `redis`, `bancho`, `osu`, `beatmaps`, `avatars`, `assets`, `proxy`) are up and healthy (`docker compose ... up -d --build --wait`).
 2. Every virtual host (`c.localhost`, `osu.localhost`, `b.localhost`, `a.localhost`, `assets.localhost`) returns `200 ok` on `GET /healthz` through Caddy on the ephemeral port.
-3. PostgreSQL `schema_migrations` records both `000001_init` and `000002_fixes`.
+3. PostgreSQL `schema_migrations` records `000001_init`, `000002_fixes`, and `000003_impersonation`.
 
 Seed deterministic offline fixtures (ranked beatmapset `1001` / beatmap `2001` / md5 `0123456789abcdef0123456789abcdef`, plus optional static avatar/medal files for `a.*` and `assets.*` — clearly marked as verification scaffolding inside the disposable volume):
 
@@ -53,9 +53,9 @@ Run this read-only check first and whenever anything looks off:
 ```
 
 `doctor` verifies without mutating state:
-- All 7 containers in `bonsai-verify-<run_id>` are `running` (and all 6 backend containers report `healthy`).
+- All 8 containers in `bonsai-verify-<run_id>` are `running` (and all 7 backend containers report `healthy`).
 - All 5 virtual hosts answer `200 ok` on `/healthz` at the recorded ephemeral port (proving the port is owned by our proxy).
-- `schema_migrations` contains `000001_init` and `000002_fixes`.
+- `schema_migrations` contains `000001_init`, `000002_fixes`, and `000003_impersonation`.
 - Current `git rev-parse --short HEAD` matches the revision launched.
 
 If `doctor` exits non-zero, do not drive the instance; inspect `docker compose -p "bonsai-verify-$BONSAI_VERIFY_RUN_ID" logs` or relaunch.
@@ -79,7 +79,7 @@ Proof standards:
 - **Real user path only**: exercise HTTP endpoints through Caddy with real Bancho binary frames and real Rijndael-256-CBC encrypted score submissions, not internal Go helpers or direct container ports.
 - **Action and resulting state**: capture both the mutating request/response (e.g., registration, login, score submission, DM) AND a second user-facing read (e.g., `GET /online`, `GET /web/osu-osz2-getscores.php`, `GET /web/osu-getreplay.php`, recipient `bancho-poll`).
 - **Verify side effects**: confirm PostgreSQL rows (`users`, `bancho_sessions`, `scores`, `user_stats`, `friendships`, `favourites`, `ratings`, `comments`, `direct_messages`) via `control-bonsai sql` and `/data` files (`/data/replays/<score_id>.osr`, `/data/screenshots/<name>`) alongside HTTP responses.
-- **Offline boundary**: external services (`catboy.best`, `osu.ppy.sh`, `b.ppy.sh`) are not called for seeded beatmap tests; for redirect endpoints (`b.*`, `/d/{id}`, `/web/maps/*`, `/difficulty-rating`), assert the `301`/`307` status and `Location` header without following external redirects.
+- **Offline boundary**: `control-bonsai` disables external osu! API/session credentials (`OSU_API_CLIENT_ID`, `OSU_API_CLIENT_SECRET`, `OSU_SESSION_COOKIE`) so local leaderboards and `/d/{id}` mirror redirects are deterministic. For redirect endpoints (`b.*`, `a.*` numeric fallback, `/d/{id}`, `/web/maps/*`, `/difficulty-rating`), assert the `301`/`302`/`307` status and `Location` header without following external redirects. Note that ranked score submission still attempts to fetch `/data/osu/<beatmap_id>.osu` from `osu.ppy.sh` when absent (logging a WARN on dummy-MD5 mismatch and storing `pp=0` while succeeding).
 
 ## Cleanup
 

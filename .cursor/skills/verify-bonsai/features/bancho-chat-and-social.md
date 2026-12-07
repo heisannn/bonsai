@@ -6,7 +6,7 @@ Bancho chat and social let logged-in players join channels, broadcast public mes
 
 - `chat-public` joins `#osu` and delivers a public message from one online player to another online member.
 - `chat-dm-online` delivers a direct message immediately to an online recipient's Bancho poll queue.
-- `chat-dm-offline` persists a direct message sent to an offline user and delivers it on their next login, with `/web/osu-markasread.php` clearing unread rows.
+- `chat-dm-offline` persists a direct message sent to an offline user and delivers it on their next login (automatically marking unread rows read; `/web/osu-markasread.php?u=...&h=...&channel=<sender>` also marks a specific sender's unread DMs read).
 - `social-friends` persists `FRIEND_ADD` and `FRIEND_REMOVE` packets and reflects the friend list in `/web/osu-getfriends.php`.
 
 ## How to get to it (user POV)
@@ -33,4 +33,5 @@ Preconditions:
 
 - `SEND_PUBLIC_MESSAGE` is not echoed back to the sender; always poll with a second logged-in user to observe delivery.
 - `#announce` requires `write_priv = 16`; normal users can read it but cannot post to it.
-- `/web/osu-getfriends.php` and `/web/osu-markasread.php` require an active Bancho session (`401` if offline).
+- `/web/osu-getfriends.php` and `/web/osu-markasread.php` check that the user's latest `bancho_sessions.last_seen_at` is within 5 minutes (`SessionTTL`), returning `401` otherwise.
+- Bancho login automatically marks all unread DMs read on delivery, so calling `/web/osu-markasread.php?u=...&h=...&channel=<sender>` after a normal login returns `200` as a no-op.
