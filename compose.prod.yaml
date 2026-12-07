@@ -1,0 +1,23 @@
+# Production override: expose bonsai through a Cloudflare Tunnel.
+# The proxy publishes no host port; cloudflared forwards *.${DOMAIN} to proxy:80.
+# Requires .env with DOMAIN, POSTGRES_PASSWORD and CLOUDFLARE_TUNNEL_TOKEN.
+# Usage:
+#   docker compose -f compose.yaml -f compose.prod.yaml up -d --build --wait
+name: bonsai
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
+  proxy:
+    ports: !reset []
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.1
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    depends_on:
+      - proxy

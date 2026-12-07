@@ -7,7 +7,7 @@ data
 deploy
 docs
 *.md
-compose.yaml
+compose*.yaml
 Dockerfile
 .dockerignore
 /bancho
@@ -15,3 +15,4 @@ Dockerfile
 /beatmaps
 /avatars
 /assets
+.env

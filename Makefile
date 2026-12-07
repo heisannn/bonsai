@@ -1,10 +1,12 @@
 COMPOSE := docker compose -f compose.yaml -f compose.local.yaml
+PROD_COMPOSE := docker compose -f compose.yaml -f compose.prod.yaml
 OSU_APP ?= $(HOME)/Applications/Sikarugir/osu-stable.app
 OSU_PLIST := $(OSU_APP)/Contents/Info.plist
 OSU_DIR := $(OSU_APP)/Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/osu!
 DEV_DOMAIN ?= bonsai-dev.orb.local
+PROD_DOMAIN ?= cactus.foundation
 
-.PHONY: help up down logs ps dev official client-local client-official client-status generate test recalc
+.PHONY: help up down logs ps prod-up prod-down prod-logs prod-ps dev official client-local client-prod client-official client-status generate test recalc
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -21,6 +23,18 @@ logs: ## Tail bancho and osu service logs
 ps: ## Show container status
 	$(COMPOSE) ps
 
+prod-up: ## Build and start production (Cloudflare Tunnel, needs .env)
+	$(PROD_COMPOSE) up -d --build --wait
+
+prod-down: ## Stop production containers
+	$(PROD_COMPOSE) down
+
+prod-logs: ## Tail production bancho, osu and cloudflared logs
+	$(PROD_COMPOSE) logs -f bancho osu cloudflared
+
+prod-ps: ## Show production container status
+	$(PROD_COMPOSE) ps
+
 dev: up client-local ## Start local server and point osu-stable.app to bonsai
 
 official: client-official ## Point osu-stable.app back to official Bancho
@@ -28,6 +42,13 @@ official: client-official ## Point osu-stable.app back to official Bancho
 client-local: ## Set osu-stable.app Program Flags to -devserver $(DEV_DOMAIN)
 	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
 	/usr/libexec/PlistBuddy -c "Set ':Program Flags' '-devserver $(DEV_DOMAIN)'" "$(OSU_PLIST)"
+	plutil -lint "$(OSU_PLIST)" >/dev/null
+	rm -f "$(OSU_DIR)/.require_update"
+	@$(MAKE) --no-print-directory client-status
+
+client-prod: ## Set osu-stable.app Program Flags to -devserver $(PROD_DOMAIN)
+	@test -f "$(OSU_PLIST)" || { echo "Info.plist not found: $(OSU_PLIST)" >&2; exit 1; }
+	/usr/libexec/PlistBuddy -c "Set ':Program Flags' '-devserver $(PROD_DOMAIN)'" "$(OSU_PLIST)"
 	plutil -lint "$(OSU_PLIST)" >/dev/null
 	rm -f "$(OSU_DIR)/.require_update"
 	@$(MAKE) --no-print-directory client-status
@@ -44,7 +65,7 @@ client-status: ## Show current osu-stable.app server target
 	if [ -z "$$flags" ]; then \
 		echo "osu-stable.app -> official (Program Flags: empty)"; \
 	else \
-		echo "osu-stable.app -> local (Program Flags: $$flags)"; \
+		echo "osu-stable.app -> devserver (Program Flags: $$flags)"; \
 	fi
 
 generate: ## Regenerate OpenAPI and sqlc code
