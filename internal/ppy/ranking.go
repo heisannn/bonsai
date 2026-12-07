@@ -1,4 +1,4 @@
-package officialosu
+package ppy
 
 import (
 	"context"
@@ -92,7 +92,7 @@ func (c *Client) RankForPP(ctx context.Context, mode string, targetPP, basePP fl
 			return RankingPage{}, err
 		}
 		if len(p.Ranking) == 0 {
-			return RankingPage{}, fmt.Errorf("officialosu: %s ranking page %d is empty", mode, n)
+			return RankingPage{}, fmt.Errorf("ppy: %s ranking page %d is empty", mode, n)
 		}
 		pages[n] = p
 		return p, nil
@@ -134,7 +134,7 @@ func (c *Client) RankForPP(ctx context.Context, mode string, targetPP, basePP fl
 			return entryRank(lo, i, e), nil
 		}
 	}
-	return 0, errors.New("officialosu: ranking pages are not sorted by pp")
+	return 0, errors.New("ppy: ranking pages are not sorted by pp")
 }
 
 func interpolateRank(targetPP, lastPP float64, lastRank int32, basePP float64, baseRank int32) int32 {

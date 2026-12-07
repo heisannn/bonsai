@@ -14,8 +14,8 @@ import (
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
-	"github.com/heisannn/bonsai/internal/officialosu"
-	"github.com/heisannn/bonsai/internal/officialosu/officialosutest"
+	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/ppy/ppytest"
 )
 
 type banchoTables struct {
@@ -125,27 +125,27 @@ func (f *fakeQuerier) InsertBanchoBestScore(_ context.Context, p sqlc.InsertBanc
 }
 
 // heartzOnBancho is #5000 in osu! (15000pp) and has a separate taiko profile.
-func heartzOnBancho() officialosutest.Player {
-	return officialosutest.Player{
-		User: officialosu.User{ID: 777, Username: "Heartz", CountryCode: "JP"},
-		Stats: map[string]officialosu.UserStatistics{
+func heartzOnBancho() ppytest.Player {
+	return ppytest.Player{
+		User: ppy.User{ID: 777, Username: "Heartz", CountryCode: "JP"},
+		Stats: map[string]ppy.UserStatistics{
 			"osu":   {PP: 15000, GlobalRank: 5000, HitAccuracy: 98.5, RankedScore: 7_000_000, PlayCount: 1234},
 			"taiko": {PP: 4321, GlobalRank: 8765, HitAccuracy: 97, RankedScore: 55, PlayCount: 12},
 		},
-		Best: map[string][]officialosu.Score{
+		Best: map[string][]ppy.Score{
 			"osu": {
-				officialosutest.Score(1, 101, strings.Repeat("a", 32), 500, 10_000_000, 0.99),
-				officialosutest.Score(2, 102, strings.Repeat("b", 32), 400, 9_000_000, 0.98),
+				ppytest.Score(1, 101, strings.Repeat("a", 32), 500, 10_000_000, 0.99),
+				ppytest.Score(2, 102, strings.Repeat("b", 32), 400, 9_000_000, 0.98),
 			},
-			"taiko": {officialosutest.Score(3, 103, strings.Repeat("c", 32), 300, 1_000_000, 0.97)},
+			"taiko": {ppytest.Score(3, 103, strings.Repeat("c", 32), 300, 1_000_000, 0.97)},
 		},
 	}
 }
 
-func newImpersonationHarness(t *testing.T) (*harness, *officialosutest.Server) {
+func newImpersonationHarness(t *testing.T) (*harness, *ppytest.Server) {
 	t.Helper()
 	h := newHarness(t)
-	fake := officialosutest.New(t, heartzOnBancho())
+	fake := ppytest.New(t, heartzOnBancho())
 	h.srv.official = fake.Client()
 	return h, fake
 }

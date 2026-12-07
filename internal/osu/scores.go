@@ -20,11 +20,11 @@ import (
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
-	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
 	ppcalc "github.com/heisannn/bonsai/internal/pp"
 	"github.com/heisannn/bonsai/internal/pp/beatmap"
 	ppmods "github.com/heisannn/bonsai/internal/pp/mods"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // Score status values (see the scores table).
@@ -609,7 +609,7 @@ func (s *Server) rankedStats(ctx context.Context, user sqlc.User, st *sqlc.UserS
 }
 
 func impersonated(user sqlc.User, mode int16) bool {
-	_, vanilla := officialosu.ModeName(mode)
+	_, vanilla := ppy.ModeName(mode)
 	return user.BanchoUserID != nil && vanilla
 }
 

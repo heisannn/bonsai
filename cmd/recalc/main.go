@@ -18,8 +18,8 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/httpserver"
-	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 func run(ctx context.Context, opts osu.RecalcOptions) error {
 	injector := do.New(
 		func(i do.Injector) { do.ProvideValue(i, httpserver.ServiceName("recalc")) },
-		config.Package, httpserver.Package, db.Package, cache.Package, officialosu.Package, osu.Package,
+		config.Package, httpserver.Package, db.Package, cache.Package, ppy.Package, osu.Package,
 	)
 	defer injector.Shutdown()
 	logger, err := do.Invoke[*slog.Logger](injector)

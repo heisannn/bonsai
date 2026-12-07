@@ -1,4 +1,4 @@
-package officialosu
+package ppy
 
 type modDef struct {
 	bit     int32

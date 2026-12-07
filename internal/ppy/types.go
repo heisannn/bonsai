@@ -1,4 +1,4 @@
-package officialosu
+package ppy
 
 import (
 	"encoding/json"
@@ -102,5 +102,5 @@ func (t *Time) UnmarshalJSON(b []byte) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("officialosu: unparseable time %q", v)
+	return fmt.Errorf("ppy: unparseable time %q", v)
 }

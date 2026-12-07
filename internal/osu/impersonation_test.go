@@ -17,7 +17,7 @@ import (
 
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
-	"github.com/heisannn/bonsai/internal/officialosu/officialosutest"
+	"github.com/heisannn/bonsai/internal/ppy/ppytest"
 )
 
 func (f *fakeDB) GetBanchoUserStats(_ context.Context, p sqlc.GetBanchoUserStatsParams) (sqlc.BanchoUserStat, error) {
@@ -61,9 +61,9 @@ const (
 // impersonationHarness adds "bancho_Heartz" playing as Bancho's Heartz:
 // 15000pp at #5000, whose synced top plays are 500pp and 400pp (880pp
 // weighted, so 14120pp is bonus). osu.ppy.sh is a fake that records requests.
-func impersonationHarness(t *testing.T) (*harness, *officialosutest.Server) {
+func impersonationHarness(t *testing.T) (*harness, *ppytest.Server) {
 	t.Helper()
-	fake := officialosutest.New(t)
+	fake := ppytest.New(t)
 	h := newHarness(t, fake.Configure)
 	f := h.db
 	bancho := heartzBancho

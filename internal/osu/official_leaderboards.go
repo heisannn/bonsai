@@ -15,23 +15,23 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // canFetchOfficialLeaderboard reports whether the leaderboard comes from
 // Bancho. RX/AP have no official leaderboard, and friends/country need a user
 // token that client_credentials (public scope) cannot provide.
 func (s *Server) canFetchOfficialLeaderboard(mode int16, lbType int) bool {
-	if _, ok := officialosu.ModeName(mode); !ok || !s.useOfficialAPI() {
+	if _, ok := ppy.ModeName(mode); !ok || !s.useOfficialAPI() {
 		return false
 	}
 	return lbType == 0 || lbType == 1 || lbType == leaderboardMods
 }
 
 func officialScoresPath(beatmapID int32, mode int16, lbType int, mods int32) string {
-	q := url.Values{"mode": {officialosu.ModeNames[mode]}, "legacy_only": {"1"}}
+	q := url.Values{"mode": {ppy.ModeNames[mode]}, "legacy_only": {"1"}}
 	if lbType == leaderboardMods {
-		q["mods[]"] = officialosu.ModsToAcronyms(mods)
+		q["mods[]"] = ppy.ModsToAcronyms(mods)
 	}
 	return fmt.Sprintf("/beatmaps/%d/scores?%s", beatmapID, q.Encode())
 }
@@ -76,7 +76,7 @@ func parseOfficialScores(raw []byte) ([]leaderboardEntry, error) {
 		entries = append(entries, leaderboardEntry{
 			ID: sc.ID, UserID: sc.UserID, UserName: name, Value: sc.Score, MaxCombo: sc.MaxCombo,
 			N50: st.N50, N100: st.N100, N300: st.N300, Nmiss: st.Nmiss, Nkatu: st.Nkatu, Ngeki: st.Ngeki,
-			Perfect: sc.Perfect, Mods: officialosu.AcronymsToMods(sc.Mods), PlayedAt: time.Time(sc.CreatedAt),
+			Perfect: sc.Perfect, Mods: ppy.AcronymsToMods(sc.Mods), PlayedAt: time.Time(sc.CreatedAt),
 			HasReplay: sc.Replay,
 		})
 	}
@@ -209,7 +209,7 @@ func (s *Server) getOfficialReplay(c *echo.Context, mode int16, scoreID int64) e
 	if !s.useOfficialAPI() || scoreID <= 0 {
 		return c.NoContent(http.StatusNotFound)
 	}
-	modeName, ok := officialosu.ModeName(mode)
+	modeName, ok := ppy.ModeName(mode)
 	if !ok {
 		return c.NoContent(http.StatusNotFound)
 	}
@@ -223,7 +223,7 @@ func (s *Server) getOfficialReplay(c *echo.Context, mode int16, scoreID int64) e
 	}
 
 	osr, err := s.official.GetScoreReplay(c.Request().Context(), modeName, scoreID)
-	if errors.Is(err, officialosu.ErrNotFound) {
+	if errors.Is(err, ppy.ErrNotFound) {
 		return c.NoContent(http.StatusNotFound)
 	}
 	if err != nil {

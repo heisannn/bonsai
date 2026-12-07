@@ -13,13 +13,13 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/httpserver"
-	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := app.Run(ctx, "osu", config.Package, httpserver.Package, db.Package, cache.Package, officialosu.Package, osu.Package)
+	err := app.Run(ctx, "osu", config.Package, httpserver.Package, db.Package, cache.Package, ppy.Package, osu.Package)
 	stop()
 	if err != nil {
 		httpserver.NewLogger(os.Stdout, slog.LevelError, "json", "osu").Error("service exited", "err", err)

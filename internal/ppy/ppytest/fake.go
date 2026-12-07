@@ -1,5 +1,5 @@
-// Package officialosutest provides a fake osu.ppy.sh for tests.
-package officialosutest
+// Package ppytest provides a fake osu.ppy.sh for tests.
+package ppytest
 
 import (
 	"encoding/json"
@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/heisannn/bonsai/internal/config"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // RankingPP is the pp of rank r on the fake performance ranking (1..10,000):
@@ -21,9 +21,9 @@ func RankingPP(rank int) float64 { return float64(20000 - rank) }
 
 // Player is a user the fake knows, per ruleset name ("osu", "taiko", ...).
 type Player struct {
-	User  officialosu.User // Statistics are ignored; see Stats
-	Stats map[string]officialosu.UserStatistics
-	Best  map[string][]officialosu.Score
+	User  ppy.User // Statistics are ignored; see Stats
+	Stats map[string]ppy.UserStatistics
+	Best  map[string][]ppy.Score
 }
 
 // Server is a fake osu.ppy.sh serving OAuth, users, best scores and the
@@ -53,11 +53,11 @@ func (s *Server) Configure(cfg *config.Config) {
 	cfg.OsuAPIClientSecret = "secret"
 }
 
-// Client returns an officialosu.Client talking to the fake.
-func (s *Server) Client() *officialosu.Client {
+// Client returns an ppy.Client talking to the fake.
+func (s *Server) Client() *ppy.Client {
 	var cfg config.Config
 	s.Configure(&cfg)
-	return officialosu.New(cfg, nil, nil, nil)
+	return ppy.New(cfg, nil, nil, nil)
 }
 
 // Requests returns "METHOD URI" for every request so far.
@@ -91,7 +91,7 @@ func (s *Server) CountRequests(substr string) int {
 	return n
 }
 
-func (s *Server) player(key, mode string) (officialosu.User, bool) {
+func (s *Server) player(key, mode string) (ppy.User, bool) {
 	for _, p := range s.players {
 		match := strconv.Itoa(int(p.User.ID)) == key
 		if !match {
@@ -103,10 +103,10 @@ func (s *Server) player(key, mode string) (officialosu.User, bool) {
 			return u, true
 		}
 	}
-	return officialosu.User{}, false
+	return ppy.User{}, false
 }
 
-func (s *Server) best(id, mode string) []officialosu.Score {
+func (s *Server) best(id, mode string) []ppy.Score {
 	for _, p := range s.players {
 		if strconv.Itoa(int(p.User.ID)) == id {
 			return p.Best[mode]
@@ -143,17 +143,17 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if limit, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && limit < len(scores) {
 			scores = scores[:limit]
 		}
-		writeJSON(w, append([]officialosu.Score{}, scores...))
+		writeJSON(w, append([]ppy.Score{}, scores...))
 	case len(parts) == 3 && parts[0] == "rankings" && parts[2] == "performance":
 		page, err := strconv.Atoi(r.URL.Query().Get("cursor[page]"))
 		if err != nil || page < 1 || page > 200 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		var p officialosu.RankingPage
+		var p ppy.RankingPage
 		for i := range 50 {
 			rank := (page-1)*50 + i + 1
-			e := officialosu.RankingEntry{PP: RankingPP(rank), GlobalRank: int32(rank)}
+			e := ppy.RankingEntry{PP: RankingPP(rank), GlobalRank: int32(rank)}
 			e.User.ID = int32(1_000_000 + rank)
 			p.Ranking = append(p.Ranking, e)
 		}
@@ -170,8 +170,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 // Score builds a best score on beatmapID (with md5) worth pp and score,
 // at accuracy (fraction 0..1).
-func Score(id int64, beatmapID int32, md5 string, pp float64, score int64, accuracy float64) officialosu.Score {
-	sc := officialosu.Score{ID: id, Score: score, PP: pp, Accuracy: accuracy, MaxCombo: 500, Rank: "S", Mods: []string{"HD"}}
+func Score(id int64, beatmapID int32, md5 string, pp float64, score int64, accuracy float64) ppy.Score {
+	sc := ppy.Score{ID: id, Score: score, PP: pp, Accuracy: accuracy, MaxCombo: 500, Rank: "S", Mods: []string{"HD"}}
 	sc.Beatmap.ID = beatmapID
 	sc.Beatmap.Checksum = md5
 	sc.Statistics.N300 = 400

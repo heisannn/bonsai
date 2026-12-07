@@ -1,4 +1,4 @@
-package officialosu
+package ppy
 
 import (
 	"context"

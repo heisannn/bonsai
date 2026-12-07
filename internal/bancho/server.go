@@ -21,7 +21,7 @@ import (
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 const (
@@ -39,7 +39,7 @@ type Server struct {
 	q        sqlc.Querier
 	cfg      config.Config
 	logger   *slog.Logger
-	official *officialosu.Client
+	official *ppy.Client
 	hub      *Hub
 	now      func() time.Time
 
@@ -55,7 +55,7 @@ var (
 
 // NewServer returns a Server with no channels loaded; call LoadChannels.
 // official reads osu.ppy.sh for impersonation logins; nil disables them.
-func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger, official *officialosu.Client) *Server {
+func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger, official *ppy.Client) *Server {
 	return &Server{q: q, cfg: cfg, logger: logger, official: official, hub: NewHub(), now: time.Now}
 }
 

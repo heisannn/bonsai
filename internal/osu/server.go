@@ -23,7 +23,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // SessionTTL is how recently a bancho session must have been seen for the
@@ -37,7 +37,7 @@ type Server struct {
 	client   *http.Client
 	logger   *slog.Logger
 	cache    cache.Store
-	official *officialosu.Client
+	official *ppy.Client
 	now      func() time.Time
 }
 
@@ -47,7 +47,7 @@ var _ osuapi.ServerInterface = (*Server)(nil)
 // nil means http.DefaultClient. store caches official leaderboards; nil
 // disables caching. official reads osu.ppy.sh; nil disables it.
 func NewServer(q sqlc.Querier, cfg config.Config, client *http.Client, logger *slog.Logger, store cache.Store,
-	official *officialosu.Client) *Server {
+	official *ppy.Client) *Server {
 	if client == nil {
 		client = http.DefaultClient
 	}

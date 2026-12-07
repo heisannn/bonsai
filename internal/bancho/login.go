@@ -19,7 +19,7 @@ import (
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // wineAdapters is the adapter string osu! reports under Wine.
@@ -186,7 +186,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	incorrect := s.incorrectCredentials()
 	var (
 		user       sqlc.User
-		banchoUser *officialosu.User
+		banchoUser *ppy.User
 		err        error
 	)
 	if target, ok := impersonate.ParseUsername(req.Username); ok {

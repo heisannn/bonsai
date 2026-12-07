@@ -10,7 +10,7 @@ import (
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 var allModes = []int16{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
@@ -22,13 +22,13 @@ func loginRejected(token, msg string) *loginError {
 }
 
 func (s *Server) impersonationUser(ctx context.Context, req loginRequest, target string) (
-	sqlc.User, *officialosu.User, *loginError, error) {
+	sqlc.User, *ppy.User, *loginError, error) {
 	if !s.official.Configured() {
 		return sqlc.User{}, nil, loginRejected("impersonation-unavailable",
 			"Bancho impersonation needs OSU_API_CLIENT_ID and OSU_API_CLIENT_SECRET on the server."), nil
 	}
-	bu, err := s.official.GetUser(ctx, target, officialosu.ModeNames[0])
-	if errors.Is(err, officialosu.ErrNotFound) {
+	bu, err := s.official.GetUser(ctx, target, ppy.ModeNames[0])
+	if errors.Is(err, ppy.ErrNotFound) {
 		return sqlc.User{}, nil, loginRejected("bancho-user-not-found", "Bancho user not found: "+target), nil
 	}
 	if err != nil {
@@ -73,7 +73,7 @@ func (s *Server) impersonationUser(ctx context.Context, req loginRequest, target
 	return user, &bu, nil, nil
 }
 
-func (s *Server) startImpersonation(ctx context.Context, user sqlc.User, passwordMD5 string, bu *officialosu.User) error {
+func (s *Server) startImpersonation(ctx context.Context, user sqlc.User, passwordMD5 string, bu *ppy.User) error {
 	if !auth.VerifyPasswordMD5(passwordMD5, user.PwBcrypt) {
 		hash, err := auth.HashPasswordMD5(passwordMD5)
 		if err != nil {
@@ -90,7 +90,7 @@ func (s *Server) startImpersonation(ctx context.Context, user sqlc.User, passwor
 }
 
 func (s *Server) syncBanchoModeOnce(ctx context.Context, userID, banchoUserID int32, mode int16) {
-	if _, ok := officialosu.ModeName(mode); !ok {
+	if _, ok := ppy.ModeName(mode); !ok {
 		return
 	}
 	synced, err := impersonate.HasSynced(ctx, s.q, userID, mode)

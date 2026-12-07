@@ -1,8 +1,8 @@
-// Package officialosu is a read-only client for the official osu! API v2
+// Package ppy is a read-only client for the official osu! API v2
 // (osu.ppy.sh). It only ever issues POST /oauth/token (client_credentials,
 // public scope) and GET /api/v2/... requests, so nothing on osu.ppy.sh is
 // ever written.
-package officialosu
+package ppy
 
 import (
 	"context"
@@ -29,10 +29,10 @@ const (
 )
 
 // ErrNotFound is returned for an HTTP 404 from the API.
-var ErrNotFound = errors.New("officialosu: not found")
+var ErrNotFound = errors.New("ppy: not found")
 
 // ErrNotConfigured is returned when no API credentials are configured.
-var ErrNotConfigured = errors.New("officialosu: OSU_API_CLIENT_ID and OSU_API_CLIENT_SECRET are not configured")
+var ErrNotConfigured = errors.New("ppy: OSU_API_CLIENT_ID and OSU_API_CLIENT_SECRET are not configured")
 
 // ModeNames maps a vanilla game mode (0-3) to its API v2 ruleset name.
 var ModeNames = [...]string{0: "osu", 1: "taiko", 2: "fruits", 3: "mania"}
@@ -107,7 +107,7 @@ func (c *Client) get(ctx context.Context, path string, maxBytes int64) ([]byte, 
 		}
 		return nil, err
 	}
-	return nil, errors.New("officialosu: unauthorized")
+	return nil, errors.New("ppy: unauthorized")
 }
 
 func (c *Client) getWithToken(ctx context.Context, path, token string, maxBytes int64) ([]byte, int, error) {
@@ -130,14 +130,14 @@ func (c *Client) getWithToken(ctx context.Context, path, token string, maxBytes 
 	case http.StatusNotFound:
 		return nil, resp.StatusCode, ErrNotFound
 	default:
-		return nil, resp.StatusCode, fmt.Errorf("officialosu: GET %s: status %d", path, resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("ppy: GET %s: status %d", path, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}
 	if int64(len(body)) > maxBytes {
-		return nil, resp.StatusCode, fmt.Errorf("officialosu: GET %s: response larger than %d bytes", path, maxBytes)
+		return nil, resp.StatusCode, fmt.Errorf("ppy: GET %s: response larger than %d bytes", path, maxBytes)
 	}
 	return body, resp.StatusCode, nil
 }
@@ -179,7 +179,7 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("officialosu: oauth token status %d", resp.StatusCode)
+		return "", fmt.Errorf("ppy: oauth token status %d", resp.StatusCode)
 	}
 	var payload struct {
 		AccessToken string `json:"access_token"`
@@ -189,7 +189,7 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if payload.AccessToken == "" {
-		return "", errors.New("officialosu: oauth token response missing access_token")
+		return "", errors.New("ppy: oauth token response missing access_token")
 	}
 	c.token = payload.AccessToken
 	c.expires = time.Now().Add(time.Duration(payload.ExpiresIn) * time.Second)

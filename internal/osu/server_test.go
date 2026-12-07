@@ -35,8 +35,8 @@ import (
 	"github.com/heisannn/bonsai/internal/cache"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
-	"github.com/heisannn/bonsai/internal/officialosu"
 	"github.com/heisannn/bonsai/internal/osu/rijndael"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // fakeDB is an in-memory sqlc.Querier. Queries the tests do not expect hit
@@ -536,7 +536,7 @@ func newHarnessWithClient(t *testing.T, store cache.Store, client *http.Client, 
 	}
 	e := echo.New()
 	logger := slog.New(slog.DiscardHandler)
-	srv := NewServer(f, cfg, client, logger, store, officialosu.New(cfg, nil, store, logger))
+	srv := NewServer(f, cfg, client, logger, store, ppy.New(cfg, nil, store, logger))
 	Register(e, srv)
 	return &harness{t: t, db: f, cfg: cfg, e: e, srv: srv}
 }

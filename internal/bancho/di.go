@@ -11,7 +11,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 const (
@@ -35,7 +35,7 @@ func ProvideServer(i do.Injector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	official, err := do.Invoke[*officialosu.Client](i)
+	official, err := do.Invoke[*ppy.Client](i)
 	if err != nil {
 		return nil, err
 	}

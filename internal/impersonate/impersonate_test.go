@@ -13,8 +13,8 @@ import (
 
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
-	"github.com/heisannn/bonsai/internal/officialosu"
-	"github.com/heisannn/bonsai/internal/officialosu/officialosutest"
+	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/ppy/ppytest"
 )
 
 func TestParseUsername(t *testing.T) {
@@ -220,21 +220,21 @@ const (
 
 // heartz holds 15000pp, exactly rank #5000 on the fake ranking. Their top
 // plays weigh 500 + 400·0.95 + 300·0.95² = 1150.75pp, so 13849.25pp is bonus.
-func heartz() officialosutest.Player {
-	p := officialosutest.Player{User: officialosu.User{ID: banchoUserID, Username: "Heartz", CountryCode: "JP"}}
-	st := officialosu.UserStatistics{PP: 15000, GlobalRank: 5000, HitAccuracy: 98.5, RankedScore: 7_000_000,
+func heartz() ppytest.Player {
+	p := ppytest.Player{User: ppy.User{ID: banchoUserID, Username: "Heartz", CountryCode: "JP"}}
+	st := ppy.UserStatistics{PP: 15000, GlobalRank: 5000, HitAccuracy: 98.5, RankedScore: 7_000_000,
 		TotalScore: 9_000_000, PlayCount: 1234, PlayTime: 99999, MaximumCombo: 3000, TotalHits: 500000}
 	st.GradeCounts.A = 50
-	p.Stats = map[string]officialosu.UserStatistics{"osu": st}
-	p.Best = map[string][]officialosu.Score{"osu": {
-		officialosutest.Score(1, 101, md5A, 500, 10_000_000, 0.99),
-		officialosutest.Score(2, 102, md5B, 400, 9_000_000, 0.98),
-		officialosutest.Score(3, 103, md5C, 300, 8_000_000, 0.97),
+	p.Stats = map[string]ppy.UserStatistics{"osu": st}
+	p.Best = map[string][]ppy.Score{"osu": {
+		ppytest.Score(1, 101, md5A, 500, 10_000_000, 0.99),
+		ppytest.Score(2, 102, md5B, 400, 9_000_000, 0.98),
+		ppytest.Score(3, 103, md5C, 300, 8_000_000, 0.97),
 	}}
 	return p
 }
 
-func sync0(t *testing.T, db *fakeDB, api *officialosu.Client) sqlc.UserStat {
+func sync0(t *testing.T, db *fakeDB, api *ppy.Client) sqlc.UserStat {
 	t.Helper()
 	ctx := context.Background()
 	if err := impersonate.SyncMode(ctx, db, api, slog.New(slog.DiscardHandler), localUserID, banchoUserID, 0, nil); err != nil {
@@ -248,7 +248,7 @@ func sync0(t *testing.T, db *fakeDB, api *officialosu.Client) sqlc.UserStat {
 }
 
 func TestSyncModeCopiesBanchoProfile(t *testing.T) {
-	fake := officialosutest.New(t, heartz())
+	fake := ppytest.New(t, heartz())
 	db := newFakeDB()
 	db.stats[key(localUserID, 0)] = sqlc.UserStat{UserID: localUserID, Mode: 0, Plays: 2000, TotalScore: 5}
 
@@ -301,7 +301,7 @@ func TestRecalculate(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := officialosutest.New(t, heartz())
+			fake := ppytest.New(t, heartz())
 			api := fake.Client()
 			db := newFakeDB()
 			sync0(t, db, api)
@@ -344,7 +344,7 @@ func TestRecalculateKeepsRankWhenAPIFails(t *testing.T) {
 }
 
 func TestSyncModeSkipsNonVanillaModes(t *testing.T) {
-	fake := officialosutest.New(t, heartz())
+	fake := ppytest.New(t, heartz())
 	db := newFakeDB()
 	if err := impersonate.SyncMode(context.Background(), db, fake.Client(), slog.New(slog.DiscardHandler), localUserID, banchoUserID, 4, nil); err != nil {
 		t.Fatal(err)
@@ -383,7 +383,7 @@ func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 	st.GlobalRank = 0
 	inactive.Stats["osu"] = st
 
-	fake := officialosutest.New(t, inactive)
+	fake := ppytest.New(t, inactive)
 	db := newFakeDB()
 
 	wantBonus := impersonate.BonusPP(50)
@@ -409,7 +409,7 @@ func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 	// When Bancho also reports 0 hit accuracy, fall back to weighted accuracy.
 	st.HitAccuracy = 0
 	inactive.Stats["osu"] = st
-	fake2 := officialosutest.New(t, inactive)
+	fake2 := ppytest.New(t, inactive)
 	db2 := newFakeDB()
 	got2 := sync0(t, db2, fake2.Client())
 	wantAcc := impersonate.WeightedAccuracy([]impersonate.BestScore{
@@ -423,7 +423,7 @@ func TestSyncModeComputesPPAndRankWhenBanchoPPIsZero(t *testing.T) {
 
 	// When Bancho reports 0 pp and has no best scores, stay at 0 with no ranking lookup.
 	inactive.Best["osu"] = nil
-	fake3 := officialosutest.New(t, inactive)
+	fake3 := ppytest.New(t, inactive)
 	db3 := newFakeDB()
 	got3 := sync0(t, db3, fake3.Client())
 	if got3.Pp != 0 || got3.BanchoRank != 0 || fake3.CountRequests("/rankings/") != 0 {

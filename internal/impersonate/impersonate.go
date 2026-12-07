@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/heisannn/bonsai/internal/db/sqlc"
-	"github.com/heisannn/bonsai/internal/officialosu"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 // Prefix marks an impersonation login; it is matched case-insensitively.
@@ -138,7 +138,7 @@ type Stats struct {
 // When Bancho reported 0 pp (for example, an inactive player) but best scores
 // exist, it computes pp and estimates the Bancho rank from those scores. A
 // failed rank lookup keeps the synced rank.
-func Recalculate(ctx context.Context, q sqlc.Querier, api *officialosu.Client, logger *slog.Logger,
+func Recalculate(ctx context.Context, q sqlc.Querier, api *ppy.Client, logger *slog.Logger,
 	userID int32, mode int16, base sqlc.BanchoUserStat) (Stats, error) {
 	unchanged := Stats{PP: base.BasePp, AccuracyPercent: base.BaseAccuracy, Rank: base.BaseRank}
 	rows, err := q.ListBanchoBestScores(ctx, sqlc.ListBanchoBestScoresParams{UserID: userID, Mode: mode})
@@ -166,7 +166,7 @@ func Recalculate(ctx context.Context, q sqlc.Querier, api *officialosu.Client, l
 		acc = base.BaseAccuracy
 	}
 	stats := Stats{PP: pp, AccuracyPercent: acc, Rank: base.BaseRank}
-	modeName, ok := officialosu.ModeName(mode)
+	modeName, ok := ppy.ModeName(mode)
 	if !ok {
 		return stats, nil
 	}
@@ -207,13 +207,13 @@ func HasSynced(ctx context.Context, q sqlc.Querier, userID int32, mode int16) (b
 // into bonsai, merges in local best scores and writes the result to
 // user_stats. preloaded, when non-nil, is the player already fetched in
 // mode. Other modes (relax, autopilot) are left alone.
-func SyncMode(ctx context.Context, q sqlc.Querier, api *officialosu.Client, logger *slog.Logger,
-	userID, banchoUserID int32, mode int16, preloaded *officialosu.User) error {
-	modeName, ok := officialosu.ModeName(mode)
+func SyncMode(ctx context.Context, q sqlc.Querier, api *ppy.Client, logger *slog.Logger,
+	userID, banchoUserID int32, mode int16, preloaded *ppy.User) error {
+	modeName, ok := ppy.ModeName(mode)
 	if !ok {
 		return nil
 	}
-	var user officialosu.User
+	var user ppy.User
 	if preloaded != nil {
 		user = *preloaded
 	} else {
@@ -304,7 +304,7 @@ func mergeCounters(local sqlc.UserStat, base sqlc.BanchoUserStat, combined Stats
 	}
 }
 
-func bestScoreRow(userID int32, mode int16, sc officialosu.Score) sqlc.InsertBanchoBestScoreParams {
+func bestScoreRow(userID int32, mode int16, sc ppy.Score) sqlc.InsertBanchoBestScoreParams {
 	playedAt := time.Time(sc.CreatedAt)
 	if playedAt.IsZero() {
 		playedAt = time.Unix(0, 0).UTC()
@@ -313,7 +313,7 @@ func bestScoreRow(userID int32, mode int16, sc officialosu.Score) sqlc.InsertBan
 	return sqlc.InsertBanchoBestScoreParams{
 		UserID: userID, Mode: mode, BanchoScoreID: sc.ID, BeatmapID: sc.Beatmap.ID, MapMd5: sc.Beatmap.Checksum,
 		Score: sc.Score, Pp: sc.PP, Accuracy: sc.Accuracy * 100, MaxCombo: sc.MaxCombo,
-		Mods: officialosu.AcronymsToMods(sc.Mods), N300: st.N300, N100: st.N100, N50: st.N50,
+		Mods: ppy.AcronymsToMods(sc.Mods), N300: st.N300, N100: st.N100, N50: st.N50,
 		Nmiss: st.Nmiss, Nkatu: st.Nkatu, Ngeki: st.Ngeki, Grade: cmp.Or(sc.Rank, "D"), Perfect: sc.Perfect,
 		PlayedAt: playedAt,
 	}
