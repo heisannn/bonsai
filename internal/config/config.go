@@ -38,6 +38,17 @@ type Config struct {
 	WelcomeMessage     string   // WELCOME_MESSAGE
 
 	CORSOrigins []string // CORS_ORIGINS, comma-separated origins allowed to call api.*
+	// CookieSecure is COOKIE_SECURE; unset means SecureCookies decides from Domain.
+	CookieSecure *bool
+}
+
+// SecureCookies reports whether api.* session cookies carry the Secure flag:
+// COOKIE_SECURE when set, otherwise every domain but localhost.
+func (c Config) SecureCookies() bool {
+	if c.CookieSecure != nil {
+		return *c.CookieSecure
+	}
+	return c.Domain != "localhost"
 }
 
 // Default returns the configuration used for unset variables.
@@ -116,6 +127,11 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	boolean("DISALLOW_INGAME_REGISTRATION", &c.DisallowIngameRegistration)
 	c.SeasonalBGs = list(getenv("SEASONAL_BGS"))
 	c.CORSOrigins = list(getenv("CORS_ORIGINS"))
+	if strings.TrimSpace(getenv("COOKIE_SECURE")) != "" {
+		var secure bool
+		boolean("COOKIE_SECURE", &secure)
+		c.CookieSecure = &secure
+	}
 	str("MENU_ICON_URL", &c.MenuIconURL)
 	str("MENU_ICON_ONCLICK_URL", &c.MenuIconOnclickURL)
 	c.WelcomeMessage = getenv("WELCOME_MESSAGE")

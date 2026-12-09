@@ -319,6 +319,36 @@ func (q *Queries) GetScoreWithDetails(ctx context.Context, id int64) (GetScoreWi
 	return i, err
 }
 
+const getWebScoreRank = `-- name: GetWebScoreRank :one
+SELECT (count(*) + 1)::int AS rank
+FROM scores o JOIN users u ON u.id = o.user_id
+WHERE o.map_md5 = $1 AND o.mode = $2 AND o.status = 2 AND (u.privileges & 1) = 1
+  AND u.bancho_user_id IS NULL
+  AND CASE WHEN $3::bool THEN o.pp > $4::double precision ELSE o.score > $5::bigint END
+`
+
+type GetWebScoreRankParams struct {
+	MapMd5    string
+	Mode      int16
+	OrderByPp bool
+	Pp        float64
+	Score     int64
+}
+
+// GetScoreRank among the scores ListWebMapLeaderboard shows.
+func (q *Queries) GetWebScoreRank(ctx context.Context, arg GetWebScoreRankParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getWebScoreRank,
+		arg.MapMd5,
+		arg.Mode,
+		arg.OrderByPp,
+		arg.Pp,
+		arg.Score,
+	)
+	var rank int32
+	err := row.Scan(&rank)
+	return rank, err
+}
+
 const listMapLeaderboard = `-- name: ListMapLeaderboard :many
 SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.name AS user_name, users.country AS user_country
 FROM scores JOIN users ON users.id = scores.user_id
@@ -613,10 +643,9 @@ func (q *Queries) ListUserBestScores(ctx context.Context, arg ListUserBestScores
 }
 
 const listUserBestScoresWithMaps = `-- name: ListUserBestScoresWithMaps :many
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update
 FROM scores
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
-JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
 WHERE scores.user_id = $1
   AND scores.mode = $2
   AND scores.status = 2
@@ -633,11 +662,12 @@ type ListUserBestScoresWithMapsParams struct {
 }
 
 type ListUserBestScoresWithMapsRow struct {
-	Score      Score
-	Beatmap    Beatmap
-	Beatmapset Beatmapset
+	Score   Score
+	Beatmap Beatmap
 }
 
+// Like ListUserBestScores, so a map whose set row is missing still counts;
+// callers load sets with ListBeatmapsetsByIDs.
 func (q *Queries) ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBestScoresWithMapsParams) ([]ListUserBestScoresWithMapsRow, error) {
 	rows, err := q.db.Query(ctx, listUserBestScoresWithMaps,
 		arg.UserID,
@@ -692,13 +722,6 @@ func (q *Queries) ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBe
 			&i.Beatmap.Plays,
 			&i.Beatmap.Passes,
 			&i.Beatmap.LastUpdate,
-			&i.Beatmapset.ID,
-			&i.Beatmapset.Artist,
-			&i.Beatmapset.Title,
-			&i.Beatmapset.Creator,
-			&i.Beatmapset.Status,
-			&i.Beatmapset.HasVideo,
-			&i.Beatmapset.LastUpdate,
 		); err != nil {
 			return nil, err
 		}
@@ -914,6 +937,106 @@ func (q *Queries) ListUserRecentScores(ctx context.Context, arg ListUserRecentSc
 			&i.Beatmapset.Status,
 			&i.Beatmapset.HasVideo,
 			&i.Beatmapset.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebMapLeaderboard = `-- name: ListWebMapLeaderboard :many
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+FROM scores JOIN users ON users.id = scores.user_id
+WHERE scores.map_md5 = $1
+  AND scores.mode = $2
+  AND scores.status = 2
+  AND users.bancho_user_id IS NULL
+  AND ((users.privileges & 1) = 1 OR users.id = $3::int)
+  AND ($4::int IS NULL OR scores.mods = $4::int)
+  AND ($5::text IS NULL OR users.country = $5::text)
+  AND (NOT $6::bool
+       OR scores.user_id = $3::int
+       OR scores.user_id IN (SELECT friend_id FROM friendships WHERE friendships.user_id = $3::int))
+ORDER BY CASE WHEN $7::bool THEN scores.pp ELSE scores.score::double precision END DESC, scores.id
+LIMIT $9 OFFSET $8
+`
+
+type ListWebMapLeaderboardParams struct {
+	MapMd5      string
+	Mode        int16
+	ViewerID    int32
+	Mods        *int32
+	Country     *string
+	FriendsOnly bool
+	OrderByPp   bool
+	RowOffset   int32
+	MaxRows     int32
+}
+
+type ListWebMapLeaderboardRow struct {
+	Score Score
+	User  User
+}
+
+// ListMapLeaderboard for api.*: impersonation users are left out, as in
+// ListUserFirstPlaceScores and the rankings, and paging happens in SQL.
+func (q *Queries) ListWebMapLeaderboard(ctx context.Context, arg ListWebMapLeaderboardParams) ([]ListWebMapLeaderboardRow, error) {
+	rows, err := q.db.Query(ctx, listWebMapLeaderboard,
+		arg.MapMd5,
+		arg.Mode,
+		arg.ViewerID,
+		arg.Mods,
+		arg.Country,
+		arg.FriendsOnly,
+		arg.OrderByPp,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWebMapLeaderboardRow{}
+	for rows.Next() {
+		var i ListWebMapLeaderboardRow
+		if err := rows.Scan(
+			&i.Score.ID,
+			&i.Score.MapMd5,
+			&i.Score.UserID,
+			&i.Score.Mode,
+			&i.Score.Score,
+			&i.Score.Pp,
+			&i.Score.Accuracy,
+			&i.Score.MaxCombo,
+			&i.Score.Mods,
+			&i.Score.N300,
+			&i.Score.N100,
+			&i.Score.N50,
+			&i.Score.Nmiss,
+			&i.Score.Nkatu,
+			&i.Score.Ngeki,
+			&i.Score.Grade,
+			&i.Score.Perfect,
+			&i.Score.Passed,
+			&i.Score.Status,
+			&i.Score.ClientFlags,
+			&i.Score.PlayedAt,
+			&i.Score.OnlineChecksum,
+			&i.User.ID,
+			&i.User.Name,
+			&i.User.SafeName,
+			&i.User.Email,
+			&i.User.PwBcrypt,
+			&i.User.Privileges,
+			&i.User.Country,
+			&i.User.SilenceEnd,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BanchoUserID,
 		); err != nil {
 			return nil, err
 		}

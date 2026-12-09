@@ -51,22 +51,45 @@ ORDER BY user_stats.user_id, user_stats.mode;
 UPDATE user_stats SET pp = $3, accuracy = $4, bancho_rank = $5
 WHERE user_id = $1 AND mode = $2;
 
--- name: ListLeaderboard :many
+-- name: ListLeaderboardByPP :many
+-- Unrestricted local users with pp, best first; walks user_stats_mode_pp_idx.
 SELECT sqlc.embed(user_stats), sqlc.embed(users)
 FROM user_stats JOIN users ON users.id = user_stats.user_id
 WHERE user_stats.mode = @mode
+  AND user_stats.pp > 0
   AND (users.privileges & 1) = 1
   AND users.bancho_user_id IS NULL
   AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text)
-ORDER BY CASE WHEN @order_by_score::bool THEN user_stats.ranked_score::double precision
-              ELSE user_stats.pp::double precision END DESC,
-         user_stats.user_id ASC
+ORDER BY user_stats.pp DESC, user_stats.user_id ASC
 LIMIT @max_rows OFFSET @row_offset;
 
--- name: CountLeaderboard :one
+-- name: CountLeaderboardByPP :one
 SELECT count(*)
 FROM user_stats JOIN users ON users.id = user_stats.user_id
 WHERE user_stats.mode = @mode
+  AND user_stats.pp > 0
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text);
+
+-- name: ListLeaderboardByScore :many
+-- Unrestricted local users with ranked score, best first; walks
+-- user_stats_mode_ranked_score_idx.
+SELECT sqlc.embed(user_stats), sqlc.embed(users)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = @mode
+  AND user_stats.ranked_score > 0
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text)
+ORDER BY user_stats.ranked_score DESC, user_stats.user_id ASC
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: CountLeaderboardByScore :one
+SELECT count(*)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = @mode
+  AND user_stats.ranked_score > 0
   AND (users.privileges & 1) = 1
   AND users.bancho_user_id IS NULL
   AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text);

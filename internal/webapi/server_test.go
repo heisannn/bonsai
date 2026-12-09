@@ -42,13 +42,28 @@ type fakeDB struct {
 	banchoStats map[[2]int32]sqlc.BanchoUserStat
 	banchoBest  []sqlc.BanchoBestScore
 	friends     map[int32][]int32
+	calls       map[string]int
+	createUser  func(sqlc.CreateUserParams) error // optional failure injection
+}
+
+// count records a call to the named query.
+func (f *fakeDB) count(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls[name]++
+}
+
+func (f *fakeDB) callCount(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[name]
 }
 
 func newFakeDB() *fakeDB {
 	return &fakeDB{
 		users: map[int32]sqlc.User{}, stats: map[[2]int32]sqlc.UserStat{}, statsModes: map[int32][]int16{},
 		sessions: map[string]sqlc.WebSession{}, sets: map[int32]sqlc.Beatmapset{},
-		banchoStats: map[[2]int32]sqlc.BanchoUserStat{}, friends: map[int32][]int32{},
+		banchoStats: map[[2]int32]sqlc.BanchoUserStat{}, friends: map[int32][]int32{}, calls: map[string]int{},
 	}
 }
 
@@ -93,18 +108,6 @@ func (f *fakeDB) EmailExists(_ context.Context, email string) (bool, error) {
 	return false, nil
 }
 
-func (f *fakeDB) ListUsersByIDs(_ context.Context, ids []int32) ([]sqlc.User, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []sqlc.User
-	for _, id := range ids {
-		if u, ok := f.users[id]; ok {
-			out = append(out, u)
-		}
-	}
-	return out, nil
-}
-
 func (f *fakeDB) addUser(u sqlc.User) sqlc.User {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -125,6 +128,11 @@ func (f *fakeDB) addUser(u sqlc.User) sqlc.User {
 }
 
 func (f *fakeDB) CreateUser(_ context.Context, p sqlc.CreateUserParams) (sqlc.User, error) {
+	if f.createUser != nil {
+		if err := f.createUser(p); err != nil {
+			return sqlc.User{}, err
+		}
+	}
 	return f.addUser(sqlc.User{Name: p.Name, SafeName: p.SafeName, Email: p.Email, PwBcrypt: p.PwBcrypt,
 		Privileges: p.Privileges, Country: p.Country}), nil
 }
@@ -137,6 +145,7 @@ func (f *fakeDB) CreateUserStats(_ context.Context, p sqlc.CreateUserStatsParams
 }
 
 func (f *fakeDB) GetUserStats(_ context.Context, p sqlc.GetUserStatsParams) (sqlc.UserStat, error) {
+	f.count("GetUserStats")
 	return get(f, f.stats, [2]int32{p.UserID, int32(p.Mode)})
 }
 
@@ -179,7 +188,7 @@ func (f *fakeDB) GetBanchoUserStats(_ context.Context, p sqlc.GetBanchoUserStats
 func (f *fakeDB) CreateWebSession(_ context.Context, p sqlc.CreateWebSessionParams) (sqlc.WebSession, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ws := sqlc.WebSession{TokenHash: p.TokenHash, UserID: p.UserID, ExpiresAt: p.ExpiresAt}
+	ws := sqlc.WebSession{TokenHash: p.TokenHash, UserID: p.UserID, ExpiresAt: p.ExpiresAt, LastSeenAt: time.Now()}
 	f.sessions[string(p.TokenHash)] = ws
 	return ws, nil
 }
@@ -201,6 +210,34 @@ func (f *fakeDB) DeleteWebSession(_ context.Context, hash []byte) error {
 	return nil
 }
 
+func (f *fakeDB) TouchWebSession(_ context.Context, p sqlc.TouchWebSessionParams) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ws, ok := f.sessions[string(p.TokenHash)]
+	if !ok {
+		return nil
+	}
+	ws.LastSeenAt = time.Now()
+	if p.ExpiresAt != nil {
+		ws.ExpiresAt = *p.ExpiresAt
+	}
+	f.sessions[string(p.TokenHash)] = ws
+	return nil
+}
+
+func (f *fakeDB) DeleteExpiredWebSessions(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for k, ws := range f.sessions {
+		if !ws.ExpiresAt.After(time.Now()) {
+			delete(f.sessions, k)
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (f *fakeDB) GetBeatmapset(_ context.Context, id int32) (sqlc.Beatmapset, error) {
 	return get(f, f.sets, id)
 }
@@ -215,6 +252,7 @@ func (f *fakeDB) findMap(match func(sqlc.Beatmap) bool) (sqlc.Beatmap, error) {
 }
 
 func (f *fakeDB) GetBeatmapByID(_ context.Context, id int32) (sqlc.Beatmap, error) {
+	f.count("GetBeatmapByID")
 	return f.findMap(func(b sqlc.Beatmap) bool { return b.ID == id })
 }
 
@@ -222,22 +260,64 @@ func (f *fakeDB) GetBeatmapByMD5(_ context.Context, md5 string) (sqlc.Beatmap, e
 	return f.findMap(func(b sqlc.Beatmap) bool { return b.Md5 == md5 })
 }
 
-func (f *fakeDB) ListBeatmapsBySetID(_ context.Context, setID int32) ([]sqlc.Beatmap, error) {
+// filterMaps returns the maps keep matches, counting one call to name.
+func (f *fakeDB) filterMaps(name string, keep func(sqlc.Beatmap) bool) []sqlc.Beatmap {
+	f.count(name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []sqlc.Beatmap
 	for _, b := range f.maps {
-		if b.SetID == setID {
+		if keep(b) {
 			out = append(out, b)
+		}
+	}
+	return out
+}
+
+func (f *fakeDB) ListBeatmapsBySetIDs(_ context.Context, ids []int32) ([]sqlc.Beatmap, error) {
+	return f.filterMaps("ListBeatmapsBySetIDs", func(b sqlc.Beatmap) bool { return slices.Contains(ids, b.SetID) }), nil
+}
+
+func (f *fakeDB) ListBeatmapsByIDs(_ context.Context, ids []int32) ([]sqlc.Beatmap, error) {
+	return f.filterMaps("ListBeatmapsByIDs", func(b sqlc.Beatmap) bool { return slices.Contains(ids, b.ID) }), nil
+}
+
+func (f *fakeDB) ListBeatmapsByMD5s(_ context.Context, md5s []string) ([]sqlc.Beatmap, error) {
+	return f.filterMaps("ListBeatmapsByMD5s", func(b sqlc.Beatmap) bool { return slices.Contains(md5s, b.Md5) }), nil
+}
+
+func (f *fakeDB) ListBeatmapsetsByIDs(_ context.Context, ids []int32) ([]sqlc.Beatmapset, error) {
+	f.count("ListBeatmapsetsByIDs")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []sqlc.Beatmapset
+	for _, id := range ids {
+		if set, ok := f.sets[id]; ok {
+			out = append(out, set)
 		}
 	}
 	return out, nil
 }
 
-func (f *fakeDB) CountBeatmapsetFavourites(context.Context, int32) (int64, error) { return 7, nil }
+// Every set has 7 favourites and an 8.5 rating, except set 1's rating-less sibling 2.
+func (f *fakeDB) CountFavouritesBySetIDs(_ context.Context, ids []int32) ([]sqlc.CountFavouritesBySetIDsRow, error) {
+	f.count("CountFavouritesBySetIDs")
+	out := make([]sqlc.CountFavouritesBySetIDsRow, len(ids))
+	for i, id := range ids {
+		out[i] = sqlc.CountFavouritesBySetIDsRow{SetID: id, Favourites: 7}
+	}
+	return out, nil
+}
 
-func (f *fakeDB) GetBeatmapsetRating(context.Context, int32) (sqlc.GetBeatmapsetRatingRow, error) {
-	return sqlc.GetBeatmapsetRatingRow{AvgRating: 8.5, RatingCount: 2}, nil
+func (f *fakeDB) ListBeatmapsetRatings(_ context.Context, ids []int32) ([]sqlc.ListBeatmapsetRatingsRow, error) {
+	f.count("ListBeatmapsetRatings")
+	var out []sqlc.ListBeatmapsetRatingsRow
+	for _, id := range ids {
+		if id != 2 {
+			out = append(out, sqlc.ListBeatmapsetRatingsRow{SetID: id, AvgRating: 8.5})
+		}
+	}
+	return out, nil
 }
 
 // scoreRows returns the matching scores with their map and set, sorted by
@@ -268,8 +348,8 @@ func byPP(a, b sqlc.Score) int { return cmp.Compare(b.Pp, a.Pp) }
 func (f *fakeDB) ListUserBestScoresWithMaps(_ context.Context, p sqlc.ListUserBestScoresWithMapsParams) ([]sqlc.ListUserBestScoresWithMapsRow, error) {
 	return scoreRows(f, func(sc sqlc.Score) bool { return sc.UserID == p.UserID && sc.Mode == p.Mode && sc.Status == 2 },
 		byPP, p.RowOffset, p.MaxRows,
-		func(sc sqlc.Score, b sqlc.Beatmap, s sqlc.Beatmapset) sqlc.ListUserBestScoresWithMapsRow {
-			return sqlc.ListUserBestScoresWithMapsRow{Score: sc, Beatmap: b, Beatmapset: s}
+		func(sc sqlc.Score, b sqlc.Beatmap, _ sqlc.Beatmapset) sqlc.ListUserBestScoresWithMapsRow {
+			return sqlc.ListUserBestScoresWithMapsRow{Score: sc, Beatmap: b}
 		}), nil
 }
 
@@ -303,22 +383,23 @@ func (f *fakeDB) ListBanchoBestScores(_ context.Context, p sqlc.ListBanchoBestSc
 	return out, nil
 }
 
-func (f *fakeDB) ListMapLeaderboard(_ context.Context, p sqlc.ListMapLeaderboardParams) ([]sqlc.ListMapLeaderboardRow, error) {
+func (f *fakeDB) ListWebMapLeaderboard(_ context.Context, p sqlc.ListWebMapLeaderboardParams) ([]sqlc.ListWebMapLeaderboardRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []sqlc.ListMapLeaderboardRow
+	var out []sqlc.ListWebMapLeaderboardRow
 	for _, sc := range f.scores {
 		u := f.users[sc.UserID]
-		if sc.MapMd5 != p.MapMd5 || sc.Mode != p.Mode || sc.Status != 2 ||
+		if sc.MapMd5 != p.MapMd5 || sc.Mode != p.Mode || sc.Status != 2 || u.BanchoUserID != nil ||
 			(u.Privileges&1 == 0 && u.ID != p.ViewerID) ||
 			(p.Mods != nil && sc.Mods != *p.Mods) ||
 			(p.Country != nil && u.Country != *p.Country) ||
 			(p.FriendsOnly && sc.UserID != p.ViewerID && !slices.Contains(f.friends[p.ViewerID], sc.UserID)) {
 			continue
 		}
-		out = append(out, sqlc.ListMapLeaderboardRow{Score: sc, UserName: u.Name, UserCountry: u.Country})
+		out = append(out, sqlc.ListWebMapLeaderboardRow{Score: sc, User: u})
 	}
-	slices.SortStableFunc(out, func(a, b sqlc.ListMapLeaderboardRow) int { return cmp.Compare(b.Score.Score, a.Score.Score) })
+	slices.SortStableFunc(out, func(a, b sqlc.ListWebMapLeaderboardRow) int { return cmp.Compare(b.Score.Score, a.Score.Score) })
+	out = out[min(int(p.RowOffset), len(out)):]
 	return out[:min(int(p.MaxRows), len(out))], nil
 }
 
@@ -333,12 +414,13 @@ func (f *fakeDB) GetBestScore(_ context.Context, p sqlc.GetBestScoreParams) (sql
 	return sqlc.Score{}, pgx.ErrNoRows
 }
 
-func (f *fakeDB) GetScoreRank(_ context.Context, p sqlc.GetScoreRankParams) (int32, error) {
+func (f *fakeDB) GetWebScoreRank(_ context.Context, p sqlc.GetWebScoreRankParams) (int32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rank := int32(1)
 	for _, sc := range f.scores {
-		if sc.MapMd5 == p.MapMd5 && sc.Mode == p.Mode && sc.Status == 2 && f.users[sc.UserID].Privileges&1 == 1 &&
+		u := f.users[sc.UserID]
+		if sc.MapMd5 == p.MapMd5 && sc.Mode == p.Mode && sc.Status == 2 && u.Privileges&1 == 1 && u.BanchoUserID == nil &&
 			sc.Score > p.Score {
 			rank++
 		}
@@ -358,29 +440,53 @@ func (f *fakeDB) GetScoreWithDetails(_ context.Context, id int64) (sqlc.GetScore
 	return rows[0], nil
 }
 
-func (f *fakeDB) ListLeaderboard(_ context.Context, p sqlc.ListLeaderboardParams) ([]sqlc.ListLeaderboardRow, error) {
+// leaderboard is ListLeaderboardByPP / ByScore over the fake tables.
+func (f *fakeDB) leaderboard(mode int16, country *string, byScore bool) []sqlc.ListLeaderboardByPPRow {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []sqlc.ListLeaderboardRow
+	var out []sqlc.ListLeaderboardByPPRow
 	for k, st := range f.stats {
 		u := f.users[k[0]]
-		if k[1] == int32(p.Mode) && u.Privileges&1 == 1 && u.BanchoUserID == nil && (p.Country == nil || u.Country == *p.Country) {
-			out = append(out, sqlc.ListLeaderboardRow{UserStat: st, User: u})
+		ranked := st.Pp > 0
+		if byScore {
+			ranked = st.RankedScore > 0
+		}
+		if k[1] == int32(mode) && ranked && u.Privileges&1 == 1 && u.BanchoUserID == nil && (country == nil || u.Country == *country) {
+			out = append(out, sqlc.ListLeaderboardByPPRow{UserStat: st, User: u})
 		}
 	}
-	slices.SortFunc(out, func(a, b sqlc.ListLeaderboardRow) int {
-		if p.OrderByScore {
+	slices.SortFunc(out, func(a, b sqlc.ListLeaderboardByPPRow) int {
+		if byScore {
 			return cmp.Or(cmp.Compare(b.UserStat.RankedScore, a.UserStat.RankedScore), cmp.Compare(a.User.ID, b.User.ID))
 		}
 		return cmp.Or(cmp.Compare(b.UserStat.Pp, a.UserStat.Pp), cmp.Compare(a.User.ID, b.User.ID))
 	})
-	out = out[min(int(p.RowOffset), len(out)):]
-	return out[:min(int(p.MaxRows), len(out))], nil
+	return out
 }
 
-func (f *fakeDB) CountLeaderboard(ctx context.Context, p sqlc.CountLeaderboardParams) (int64, error) {
-	rows, err := f.ListLeaderboard(ctx, sqlc.ListLeaderboardParams{Mode: p.Mode, Country: p.Country, MaxRows: 1 << 20})
-	return int64(len(rows)), err
+func page2[T any](rows []T, offset, limit int32) []T {
+	rows = rows[min(int(offset), len(rows)):]
+	return rows[:min(int(limit), len(rows))]
+}
+
+func (f *fakeDB) ListLeaderboardByPP(_ context.Context, p sqlc.ListLeaderboardByPPParams) ([]sqlc.ListLeaderboardByPPRow, error) {
+	return page2(f.leaderboard(p.Mode, p.Country, false), p.RowOffset, p.MaxRows), nil
+}
+
+func (f *fakeDB) CountLeaderboardByPP(_ context.Context, p sqlc.CountLeaderboardByPPParams) (int64, error) {
+	return int64(len(f.leaderboard(p.Mode, p.Country, false))), nil
+}
+
+func (f *fakeDB) ListLeaderboardByScore(_ context.Context, p sqlc.ListLeaderboardByScoreParams) ([]sqlc.ListLeaderboardByScoreRow, error) {
+	var out []sqlc.ListLeaderboardByScoreRow
+	for _, r := range page2(f.leaderboard(p.Mode, p.Country, true), p.RowOffset, p.MaxRows) {
+		out = append(out, sqlc.ListLeaderboardByScoreRow(r))
+	}
+	return out, nil
+}
+
+func (f *fakeDB) CountLeaderboardByScore(_ context.Context, p sqlc.CountLeaderboardByScoreParams) (int64, error) {
+	return int64(len(f.leaderboard(p.Mode, p.Country, true))), nil
 }
 
 func (f *fakeDB) SearchUsers(_ context.Context, p sqlc.SearchUsersParams) ([]sqlc.User, error) {
@@ -419,6 +525,7 @@ type harness struct {
 	t   *testing.T
 	db  *fakeDB
 	e   *echo.Echo
+	srv *Server
 	cfg config.Config
 
 	alice, bob, hidden, imp sqlc.User
@@ -474,9 +581,16 @@ func newHarness(t *testing.T) *harness {
 	}
 	db.friends[3] = []int32{5}
 
-	h.e = echo.New()
-	Register(h.e, NewServer(db, h.cfg, nil))
+	h.srv = NewServer(db, nil, h.cfg, nil)
+	h.srv.authRate.Burst = 1000
+	h.e = newEcho(h.srv)
 	return h
+}
+
+func newEcho(srv *Server) *echo.Echo {
+	e := echo.New()
+	Register(e, srv)
+	return e
 }
 
 type response struct {
@@ -808,13 +922,22 @@ func TestBeatmapScores(t *testing.T) {
 		return out
 	}
 
-	// The restricted player's score is hidden from everyone else.
-	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores", "")); !slices.Equal(got, []int64{200, 101, 100}) {
+	// The restricted player's score is hidden from everyone else, and the
+	// impersonation user's 3000 is left out as in rankings and firsts.
+	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores", "")); !slices.Equal(got, []int64{101, 100}) {
 		t.Fatalf("global = %v", got)
 	}
-	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?offset=1&limit=1", "")); !slices.Equal(got, []int64{101}) {
+	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?offset=1&limit=1", "")); !slices.Equal(got, []int64{100}) {
 		t.Fatalf("paged = %v", got)
 	}
+	// An offset near int32 max is capped instead of overflowing offset + limit.
+	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?offset=2147483647&limit=100", "")); len(got) != 0 {
+		t.Fatalf("huge offset = %v", got)
+	}
+	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?mods=hd", "")); !slices.Equal(got, []int64{100}) {
+		t.Fatalf("lowercase mods = %v", got)
+	}
+	h.mustStatus(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?mods=XX", ""), http.StatusBadRequest)
 	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?mods=HD", "")); !slices.Equal(got, []int64{100}) {
 		t.Fatalf("mods = %v", got)
 	}
@@ -835,7 +958,7 @@ func TestBeatmapScores(t *testing.T) {
 	h.mustStatus(r, http.StatusOK)
 	var got api.BeatmapScores
 	r.decode(&got)
-	if got.UserScore == nil || got.UserScore.Score.Id != 100 || got.UserScore.Position != 3 {
+	if got.UserScore == nil || got.UserScore.Score.Id != 100 || got.UserScore.Position != 2 {
 		t.Fatalf("user_score = %s", r.Body)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 
@@ -28,22 +29,43 @@ import (
 // player to count as online, as in the osu service.
 const onlineWindow = 5 * time.Minute
 
+// maxOffset caps offset-paged lists so offset + limit stays far from int32 overflow.
+const maxOffset = 10000
+
+// TxFunc runs fn against queries inside one database transaction.
+type TxFunc func(ctx context.Context, fn func(sqlc.Querier) error) error
+
 // Server implements api.ServerInterface.
 type Server struct {
 	q      sqlc.Querier
+	tx     TxFunc // nil runs transactional work directly on q
 	cfg    config.Config
 	logger *slog.Logger
 	now    func() time.Time
+	// authRate limits login and register attempts per client IP.
+	authRate middleware.RateLimiterMemoryStoreConfig
 }
 
 var _ api.ServerInterface = (*Server)(nil)
 
-// NewServer builds a Server. A nil logger discards logs.
-func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger) *Server {
+// defaultAuthRate allows bursts of 20 auth attempts per IP, refilling one
+// every three seconds.
+var defaultAuthRate = middleware.RateLimiterMemoryStoreConfig{Rate: 1.0 / 3, Burst: 20, ExpiresIn: 10 * time.Minute}
+
+// NewServer builds a Server. A nil logger discards logs; a nil tx runs
+// registration without a transaction.
+func NewServer(q sqlc.Querier, tx TxFunc, cfg config.Config, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{q: q, cfg: cfg, logger: logger, now: time.Now}
+	return &Server{q: q, tx: tx, cfg: cfg, logger: logger, now: time.Now, authRate: defaultAuthRate}
+}
+
+func (s *Server) inTx(ctx context.Context, fn func(sqlc.Querier) error) error {
+	if s.tx == nil {
+		return fn(s.q)
+	}
+	return s.tx(ctx, fn)
 }
 
 func isNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }
@@ -58,7 +80,7 @@ func unauthorized(c *echo.Context) error {
 }
 func notFound(c *echo.Context) error { return errorJSON(c, http.StatusNotFound, "not found") }
 
-// page clamps limit to [1, maxLimit] (default 50) and offset to >= 0.
+// page clamps limit to [1, maxLimit] (default 50) and offset to [0, maxOffset].
 func page(limit, offset *int32, maxLimit int32) (int32, int32) {
 	l, o := int32(50), int32(0)
 	if limit != nil {
@@ -67,7 +89,7 @@ func page(limit, offset *int32, maxLimit int32) (int32, int32) {
 	if offset != nil {
 		o = *offset
 	}
-	return min(max(l, 1), maxLimit), max(o, 0)
+	return min(max(l, 1), maxLimit), min(max(o, 0), maxOffset)
 }
 
 func (s *Server) avatarURL(userID int32) string {
@@ -173,31 +195,52 @@ func (s *Server) beatmapsetCompact(set sqlc.Beatmapset) api.BeatmapsetCompact {
 	}
 }
 
-func (s *Server) beatmapsetExtended(ctx context.Context, set sqlc.Beatmapset) (api.BeatmapsetExtended, error) {
-	maps, err := s.q.ListBeatmapsBySetID(ctx, set.ID)
+// beatmapsetsExtended adds beatmaps, favourites and rating to sets in three
+// queries, whatever len(sets) is.
+func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset) ([]api.BeatmapsetExtended, error) {
+	ids := make([]int32, len(sets))
+	for i, set := range sets {
+		ids[i] = set.ID
+	}
+	maps, err := s.q.ListBeatmapsBySetIDs(ctx, ids)
 	if err != nil {
-		return api.BeatmapsetExtended{}, err
+		return nil, err
 	}
-	favourites, err := s.q.CountBeatmapsetFavourites(ctx, set.ID)
+	favs, err := s.q.CountFavouritesBySetIDs(ctx, ids)
 	if err != nil {
-		return api.BeatmapsetExtended{}, err
+		return nil, err
 	}
-	rating, err := s.q.GetBeatmapsetRating(ctx, set.ID)
+	ratings, err := s.q.ListBeatmapsetRatings(ctx, ids)
 	if err != nil {
-		return api.BeatmapsetExtended{}, err
+		return nil, err
 	}
-	c := s.beatmapsetCompact(set)
-	out := api.BeatmapsetExtended{
-		Id: c.Id, Artist: c.Artist, Title: c.Title, Creator: c.Creator, Status: c.Status, HasVideo: c.HasVideo,
-		LastUpdated: c.LastUpdated, Covers: c.Covers, PreviewUrl: c.PreviewUrl,
-		FavouriteCount: int32(favourites),
-		Beatmaps:       make([]api.Beatmap, len(maps)),
+	mapsBySet := map[int32][]api.Beatmap{}
+	for _, bm := range maps {
+		mapsBySet[bm.SetID] = append(mapsBySet[bm.SetID], beatmapJSON(bm))
 	}
-	for i, bm := range maps {
-		out.Beatmaps[i] = beatmapJSON(bm)
+	favBySet := make(map[int32]int32, len(favs))
+	for _, f := range favs {
+		favBySet[f.SetID] = f.Favourites
 	}
-	if rating.RatingCount > 0 {
-		out.Rating = &rating.AvgRating
+	ratingBySet := make(map[int32]float64, len(ratings))
+	for _, r := range ratings {
+		ratingBySet[r.SetID] = r.AvgRating
+	}
+	out := make([]api.BeatmapsetExtended, len(sets))
+	for i, set := range sets {
+		c := s.beatmapsetCompact(set)
+		out[i] = api.BeatmapsetExtended{
+			Id: c.Id, Artist: c.Artist, Title: c.Title, Creator: c.Creator, Status: c.Status, HasVideo: c.HasVideo,
+			LastUpdated: c.LastUpdated, Covers: c.Covers, PreviewUrl: c.PreviewUrl,
+			FavouriteCount: favBySet[set.ID],
+			Beatmaps:       mapsBySet[set.ID],
+		}
+		if out[i].Beatmaps == nil {
+			out[i].Beatmaps = []api.Beatmap{}
+		}
+		if r, ok := ratingBySet[set.ID]; ok {
+			out[i].Rating = &r
+		}
 	}
 	return out, nil
 }
@@ -278,13 +321,17 @@ func scoreJSON(f scoreFields, beatmapID int32) api.Score {
 	return out
 }
 
-// localScoreJSON renders a bonsai score with its map. Passing scores keep
-// their replay, so has_replay follows passed.
-func (s *Server) localScoreJSON(sc sqlc.Score, bm sqlc.Beatmap, set sqlc.Beatmapset, u *sqlc.User) api.Score {
+// localScoreJSON renders a bonsai score with its map, and its set when known.
+// Passing scores keep their replay, so has_replay follows passed.
+func (s *Server) localScoreJSON(sc sqlc.Score, bm sqlc.Beatmap, set *sqlc.Beatmapset, u *sqlc.User) api.Score {
 	out := scoreJSON(localFields(sc), bm.ID)
 	out.HasReplay = sc.Passed
-	b, bs := beatmapJSON(bm), s.beatmapsetCompact(set)
-	out.Beatmap, out.Beatmapset = &b, &bs
+	b := beatmapJSON(bm)
+	out.Beatmap = &b
+	if set != nil {
+		bs := s.beatmapsetCompact(*set)
+		out.Beatmapset = &bs
+	}
 	if u != nil {
 		uc := s.userCompact(*u)
 		out.User = &uc

@@ -44,13 +44,11 @@ func (s *Server) Search(c *echo.Context, params api.SearchParams) error {
 		if err != nil {
 			return err
 		}
-		res := api.BeatmapsetSearchResult{Total: int32(len(sets)), Data: make([]api.BeatmapsetExtended, len(sets))}
-		for i, set := range sets {
-			if res.Data[i], err = s.beatmapsetExtended(ctx, set); err != nil {
-				return err
-			}
+		data, err := s.beatmapsetsExtended(ctx, sets)
+		if err != nil {
+			return err
 		}
-		out.Beatmapset = &res
+		out.Beatmapset = &api.BeatmapsetSearchResult{Total: int32(len(data)), Data: data}
 	}
 	return c.JSON(http.StatusOK, out)
 }

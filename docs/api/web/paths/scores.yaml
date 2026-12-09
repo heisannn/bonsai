@@ -4,7 +4,14 @@ getScore:
     tags: [Scores]
     operationId: getScore
     summary: スコアを取得する
-    description: '`beatmap`・`beatmapset`・`user` が付きます。'
+    description: |
+      `beatmap`・`beatmapset`・`user` が付きます。
+
+      認証は任意です。制限中のユーザーのスコアは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
     parameters:
       - $ref: '../components/parameters.yaml#/ScorePathParam'
     responses:
@@ -23,6 +30,11 @@ downloadScoreReplay:
     tags: [Scores]
     operationId: downloadScoreReplay
     summary: リプレイ（.osr）をダウンロードする
+    description: 認証は任意です。制限中のユーザーのリプレイは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
     parameters:
       - $ref: '../components/parameters.yaml#/ScorePathParam'
     responses:

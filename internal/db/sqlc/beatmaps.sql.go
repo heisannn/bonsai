@@ -175,6 +175,90 @@ func (q *Queries) ListBeatmapsByFilenames(ctx context.Context, filenames []strin
 	return items, nil
 }
 
+const listBeatmapsByIDs = `-- name: ListBeatmapsByIDs :many
+SELECT id, set_id, md5, filename, version, mode, status, cs, od, ar, hp, stars, bpm, length_sec, plays, passes, last_update FROM beatmaps WHERE id = ANY($1::int[])
+`
+
+func (q *Queries) ListBeatmapsByIDs(ctx context.Context, ids []int32) ([]Beatmap, error) {
+	rows, err := q.db.Query(ctx, listBeatmapsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Beatmap{}
+	for rows.Next() {
+		var i Beatmap
+		if err := rows.Scan(
+			&i.ID,
+			&i.SetID,
+			&i.Md5,
+			&i.Filename,
+			&i.Version,
+			&i.Mode,
+			&i.Status,
+			&i.Cs,
+			&i.Od,
+			&i.Ar,
+			&i.Hp,
+			&i.Stars,
+			&i.Bpm,
+			&i.LengthSec,
+			&i.Plays,
+			&i.Passes,
+			&i.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBeatmapsByMD5s = `-- name: ListBeatmapsByMD5s :many
+SELECT id, set_id, md5, filename, version, mode, status, cs, od, ar, hp, stars, bpm, length_sec, plays, passes, last_update FROM beatmaps WHERE md5 = ANY(CAST($1::text[] AS bpchar[]))
+`
+
+func (q *Queries) ListBeatmapsByMD5s(ctx context.Context, md5s []string) ([]Beatmap, error) {
+	rows, err := q.db.Query(ctx, listBeatmapsByMD5s, md5s)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Beatmap{}
+	for rows.Next() {
+		var i Beatmap
+		if err := rows.Scan(
+			&i.ID,
+			&i.SetID,
+			&i.Md5,
+			&i.Filename,
+			&i.Version,
+			&i.Mode,
+			&i.Status,
+			&i.Cs,
+			&i.Od,
+			&i.Ar,
+			&i.Hp,
+			&i.Stars,
+			&i.Bpm,
+			&i.LengthSec,
+			&i.Plays,
+			&i.Passes,
+			&i.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBeatmapsBySetID = `-- name: ListBeatmapsBySetID :many
 SELECT id, set_id, md5, filename, version, mode, status, cs, od, ar, hp, stars, bpm, length_sec, plays, passes, last_update FROM beatmaps WHERE set_id = $1 ORDER BY stars, id
 `
@@ -205,6 +289,80 @@ func (q *Queries) ListBeatmapsBySetID(ctx context.Context, setID int32) ([]Beatm
 			&i.LengthSec,
 			&i.Plays,
 			&i.Passes,
+			&i.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBeatmapsBySetIDs = `-- name: ListBeatmapsBySetIDs :many
+SELECT id, set_id, md5, filename, version, mode, status, cs, od, ar, hp, stars, bpm, length_sec, plays, passes, last_update FROM beatmaps WHERE set_id = ANY($1::int[]) ORDER BY set_id, stars, id
+`
+
+func (q *Queries) ListBeatmapsBySetIDs(ctx context.Context, setIds []int32) ([]Beatmap, error) {
+	rows, err := q.db.Query(ctx, listBeatmapsBySetIDs, setIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Beatmap{}
+	for rows.Next() {
+		var i Beatmap
+		if err := rows.Scan(
+			&i.ID,
+			&i.SetID,
+			&i.Md5,
+			&i.Filename,
+			&i.Version,
+			&i.Mode,
+			&i.Status,
+			&i.Cs,
+			&i.Od,
+			&i.Ar,
+			&i.Hp,
+			&i.Stars,
+			&i.Bpm,
+			&i.LengthSec,
+			&i.Plays,
+			&i.Passes,
+			&i.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBeatmapsetsByIDs = `-- name: ListBeatmapsetsByIDs :many
+SELECT id, artist, title, creator, status, has_video, last_update FROM beatmapsets WHERE id = ANY($1::int[])
+`
+
+func (q *Queries) ListBeatmapsetsByIDs(ctx context.Context, ids []int32) ([]Beatmapset, error) {
+	rows, err := q.db.Query(ctx, listBeatmapsetsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Beatmapset{}
+	for rows.Next() {
+		var i Beatmapset
+		if err := rows.Scan(
+			&i.ID,
+			&i.Artist,
+			&i.Title,
+			&i.Creator,
+			&i.Status,
+			&i.HasVideo,
 			&i.LastUpdate,
 		); err != nil {
 			return nil, err

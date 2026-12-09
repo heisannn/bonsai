@@ -276,7 +276,7 @@ Rankings:
     total:
       type: integer
       format: int32
-      description: ランキング対象の総人数
+      description: ランキング対象（`performance` は pp > 0、`score` は ranked score > 0）の総人数
 
 # ---- Beatmaps ----
 BeatmapCovers:
@@ -591,6 +591,7 @@ UserSearchResult:
     total:
       type: integer
       format: int32
+      description: '`data` の件数（`limit` 以下）。一致した総数ではありません。'
 BeatmapsetSearchResult:
   type: object
   required: [data, total]
@@ -602,6 +603,7 @@ BeatmapsetSearchResult:
     total:
       type: integer
       format: int32
+      description: '`data` の件数（`limit` 以下）。一致した総数ではありません。'
 SearchResult:
   type: object
   description: '`mode` で選ばれなかった種類のキーは含まれません。'

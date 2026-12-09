@@ -62,6 +62,32 @@ FROM scores o JOIN users u ON u.id = o.user_id
 WHERE o.map_md5 = @map_md5 AND o.mode = @mode AND o.status = 2 AND (u.privileges & 1) = 1
   AND CASE WHEN @order_by_pp::bool THEN o.pp > @pp::double precision ELSE o.score > @score::bigint END;
 
+-- name: ListWebMapLeaderboard :many
+-- ListMapLeaderboard for api.*: impersonation users are left out, as in
+-- ListUserFirstPlaceScores and the rankings, and paging happens in SQL.
+SELECT sqlc.embed(scores), sqlc.embed(users)
+FROM scores JOIN users ON users.id = scores.user_id
+WHERE scores.map_md5 = @map_md5
+  AND scores.mode = @mode
+  AND scores.status = 2
+  AND users.bancho_user_id IS NULL
+  AND ((users.privileges & 1) = 1 OR users.id = @viewer_id::int)
+  AND (sqlc.narg(mods)::int IS NULL OR scores.mods = sqlc.narg(mods)::int)
+  AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text)
+  AND (NOT @friends_only::bool
+       OR scores.user_id = @viewer_id::int
+       OR scores.user_id IN (SELECT friend_id FROM friendships WHERE friendships.user_id = @viewer_id::int))
+ORDER BY CASE WHEN @order_by_pp::bool THEN scores.pp ELSE scores.score::double precision END DESC, scores.id
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: GetWebScoreRank :one
+-- GetScoreRank among the scores ListWebMapLeaderboard shows.
+SELECT (count(*) + 1)::int AS rank
+FROM scores o JOIN users u ON u.id = o.user_id
+WHERE o.map_md5 = @map_md5 AND o.mode = @mode AND o.status = 2 AND (u.privileges & 1) = 1
+  AND u.bancho_user_id IS NULL
+  AND CASE WHEN @order_by_pp::bool THEN o.pp > @pp::double precision ELSE o.score > @score::bigint END;
+
 -- name: ListUserBestScores :many
 SELECT scores.* FROM scores
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
@@ -99,10 +125,11 @@ WHERE scores.passed
 ORDER BY scores.user_id, scores.map_md5, scores.mode, scores.id;
 
 -- name: ListUserBestScoresWithMaps :many
-SELECT sqlc.embed(scores), sqlc.embed(beatmaps), sqlc.embed(beatmapsets)
+-- Like ListUserBestScores, so a map whose set row is missing still counts;
+-- callers load sets with ListBeatmapsetsByIDs.
+SELECT sqlc.embed(scores), sqlc.embed(beatmaps)
 FROM scores
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
-JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
 WHERE scores.user_id = @user_id
   AND scores.mode = @mode
   AND scores.status = 2

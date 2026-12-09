@@ -143,6 +143,7 @@ type stubQuerier struct{ sqlc.Querier }
 
 func (stubQuerier) DeleteStaleSessions(context.Context, time.Time) (int64, error) { return 0, nil }
 func (stubQuerier) ListChannels(context.Context) ([]sqlc.Channel, error)          { return nil, nil }
+func (stubQuerier) DeleteExpiredWebSessions(context.Context) (int64, error)       { return 0, nil }
 
 func TestServiceGraphsAreComplete(t *testing.T) {
 	overrides := func(i do.Injector) {

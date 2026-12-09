@@ -31,22 +31,45 @@ func (s *Server) GetRankings(c *echo.Context, ruleset api.ModePathParam, kind ap
 	limit, _ := page(params.Limit, nil, 50)
 
 	ctx := c.Request().Context()
-	rows, err := s.q.ListLeaderboard(ctx, sqlc.ListLeaderboardParams{
-		Mode: mode, Country: country, OrderByScore: kind == api.RankingTypeScore,
-		MaxRows: limit, RowOffset: (pageNum - 1) * limit,
-	})
+	if pageNum-1 > maxOffset/limit {
+		return badRequest(c, "page out of range")
+	}
+	offset := (pageNum - 1) * limit
+	var users []sqlc.ListLeaderboardByPPRow
+	var total int64
+	var err error
+	if kind == api.RankingTypeScore {
+		var rows []sqlc.ListLeaderboardByScoreRow
+		rows, err = s.q.ListLeaderboardByScore(ctx, sqlc.ListLeaderboardByScoreParams{
+			Mode: mode, Country: country, MaxRows: limit, RowOffset: offset,
+		})
+		for _, r := range rows {
+			users = append(users, sqlc.ListLeaderboardByPPRow(r))
+		}
+		if err == nil {
+			total, err = s.q.CountLeaderboardByScore(ctx, sqlc.CountLeaderboardByScoreParams{Mode: mode, Country: country})
+		}
+	} else {
+		users, err = s.q.ListLeaderboardByPP(ctx, sqlc.ListLeaderboardByPPParams{
+			Mode: mode, Country: country, MaxRows: limit, RowOffset: offset,
+		})
+		if err == nil {
+			total, err = s.q.CountLeaderboardByPP(ctx, sqlc.CountLeaderboardByPPParams{Mode: mode, Country: country})
+		}
+	}
 	if err != nil {
 		return err
 	}
-	total, err := s.q.CountLeaderboard(ctx, sqlc.CountLeaderboardParams{Mode: mode, Country: country})
-	if err != nil {
-		return err
-	}
-	out := api.Rankings{Total: int32(total), Ranking: make([]api.UserStatisticsWithUser, len(rows))}
-	for i, r := range rows {
-		st, err := s.statistics(ctx, r.User, mode)
-		if err != nil {
-			return err
+	out := api.Rankings{Total: int32(total), Ranking: make([]api.UserStatisticsWithUser, len(users))}
+	for i, r := range users {
+		st := statsJSON(r.UserStat)
+		// The position in this list is the global rank, or the country rank
+		// when filtered by country.
+		pos := offset + int32(i) + 1
+		if country == nil {
+			st.GlobalRank = &pos
+		} else {
+			st.CountryRank = &pos
 		}
 		out.Ranking[i] = api.UserStatisticsWithUser{
 			CountryRank: st.CountryRank, GlobalRank: st.GlobalRank, GradeCounts: st.GradeCounts,

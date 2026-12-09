@@ -318,8 +318,10 @@ type BeatmapsetExtended struct {
 
 // BeatmapsetSearchResult defines model for BeatmapsetSearchResult.
 type BeatmapsetSearchResult struct {
-	Data  []BeatmapsetExtended `json:"data"`
-	Total int32                `json:"total"`
+	Data []BeatmapsetExtended `json:"data"`
+
+	// Total `data` の件数（`limit` 以下）。一致した総数ではありません。
+	Total int32 `json:"total"`
 }
 
 // Country defines model for Country.
@@ -381,7 +383,7 @@ type RankingType string
 type Rankings struct {
 	Ranking []UserStatisticsWithUser `json:"ranking"`
 
-	// Total ランキング対象の総人数
+	// Total ランキング対象（`performance` は pp > 0、`score` は ranked score > 0）の総人数
 	Total int32 `json:"total"`
 }
 
@@ -554,8 +556,10 @@ type UserExtended struct {
 
 // UserSearchResult defines model for UserSearchResult.
 type UserSearchResult struct {
-	Data  []UserCompact `json:"data"`
-	Total int32         `json:"total"`
+	Data []UserCompact `json:"data"`
+
+	// Total `data` の件数（`limit` 以下）。一致した総数ではありません。
+	Total int32 `json:"total"`
 }
 
 // UserStatistics defines model for UserStatistics.
@@ -655,20 +659,22 @@ type Unauthorized = ErrorResponse
 
 // GetBeatmapScoresParams defines parameters for GetBeatmapScores.
 type GetBeatmapScoresParams struct {
-	// Mode 省略時はユーザーの既定モード、または譜面のモード
+	// Mode 省略時は `osu`。譜面のリーダーボードでは譜面のモード
 	Mode *ModeQueryParam `form:"mode,omitempty" json:"mode,omitempty"`
 
 	// Variant bonsai 拡張。Relax / Autopilot のリーダーボードを選びます。
 	Variant *VariantParam `form:"variant,omitempty" json:"variant,omitempty"`
 
-	// Mods mod の acronym で絞り込みます（例 `mods=HD&mods=HR`）。`NM` は mod なしを表します。
+	// Mods mod の acronym で絞り込みます（例 `mods=HD&mods=HR`）。大文字・小文字は区別しません。`NM` は mod なしを表します。未知の acronym は 400 です。
 	Mods *[]string `form:"mods,omitempty" json:"mods,omitempty"`
 
 	// Country ISO 3166-1 alpha-2 の国コード
 	Country *CountryQueryParam `form:"country,omitempty" json:"country,omitempty"`
 	Type    *BeatmapScoreScope `form:"type,omitempty" json:"type,omitempty"`
 	Limit   *LimitParam        `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset  *OffsetParam       `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Offset 10000 を超える値は 10000 として扱います。
+	Offset *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetCurrentUserParams defines parameters for GetCurrentUser.
@@ -692,8 +698,8 @@ type GetRankingsParams struct {
 	Country *CountryQueryParam `form:"country,omitempty" json:"country,omitempty"`
 
 	// Page 1 始まりのページ番号
-	Page  *int32      `form:"page,omitempty" json:"page,omitempty"`
-	Limit *LimitParam `form:"limit,omitempty" json:"limit,omitempty"`
+	Page  *int32 `form:"page,omitempty" json:"page,omitempty"`
+	Limit *int32 `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // SearchParams defines parameters for Search.
@@ -712,16 +718,18 @@ type GetUserParams struct {
 
 // GetUserScoresParams defines parameters for GetUserScores.
 type GetUserScoresParams struct {
-	// Mode 省略時はユーザーの既定モード、または譜面のモード
+	// Mode 省略時は `osu`。譜面のリーダーボードでは譜面のモード
 	Mode *ModeQueryParam `form:"mode,omitempty" json:"mode,omitempty"`
 
 	// Variant bonsai 拡張。Relax / Autopilot のリーダーボードを選びます。
 	Variant *VariantParam `form:"variant,omitempty" json:"variant,omitempty"`
 
 	// IncludeFails `recent` のとき失敗したプレイも含める
-	IncludeFails *bool        `form:"include_fails,omitempty" json:"include_fails,omitempty"`
-	Limit        *LimitParam  `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset       *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
+	IncludeFails *bool       `form:"include_fails,omitempty" json:"include_fails,omitempty"`
+	Limit        *LimitParam `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset 10000 を超える値は 10000 として扱います。
+	Offset *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // GetUserByModeParams defines parameters for GetUserByMode.

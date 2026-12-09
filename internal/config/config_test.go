@@ -89,3 +89,27 @@ func TestLoadFromEnvBadLogConfig(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSecureCookies(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want bool
+	}{
+		{nil, false}, // DOMAIN defaults to localhost
+		{map[string]string{"DOMAIN": "example.com"}, true},
+		{map[string]string{"DOMAIN": "example.com", "COOKIE_SECURE": "false"}, false},
+		{map[string]string{"COOKIE_SECURE": "true"}, true},
+	} {
+		c, err := LoadFromEnv(env(tc.env))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.SecureCookies(); got != tc.want {
+			t.Errorf("SecureCookies(%v) = %v, want %v", tc.env, got, tc.want)
+		}
+	}
+	if _, err := LoadFromEnv(env(map[string]string{"COOKIE_SECURE": "sometimes"})); err == nil ||
+		!strings.Contains(err.Error(), "COOKIE_SECURE") {
+		t.Fatalf("err = %v", err)
+	}
+}

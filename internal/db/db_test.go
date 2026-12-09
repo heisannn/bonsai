@@ -2,11 +2,13 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/heisannn/bonsai/internal/db"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
@@ -170,5 +172,115 @@ func TestImpersonationQueries(t *testing.T) {
 	}
 	if best, err := q.ListBanchoBestScores(ctx, sqlc.ListBanchoBestScoresParams{UserID: u.ID, Mode: 0}); err != nil || len(best) != 0 {
 		t.Fatalf("after delete = %+v, %v", best, err)
+	}
+}
+
+func TestWebAPIQueries(t *testing.T) {
+	q := openTestDB(t)
+	ctx := context.Background()
+
+	newUser := func(country string, bancho *int32) sqlc.User {
+		t.Helper()
+		name := "web_" + uuid.NewString()[:8]
+		u, err := q.CreateImpersonationUser(ctx, sqlc.CreateImpersonationUserParams{
+			Name: name, SafeName: name, Email: name + "@example.com", PwBcrypt: "x", Privileges: 1, Country: country,
+			BanchoUserID: bancho,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := q.CreateUserStats(ctx, sqlc.CreateUserStatsParams{UserID: u.ID, Modes: []int16{8}}); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	bancho := int32(4242)
+	local, zero, imp := newUser("ZZ", nil), newUser("ZZ", nil), newUser("ZZ", &bancho)
+	if err := q.UpdateUserStats(ctx, sqlc.UpdateUserStatsParams{UserID: local.ID, Mode: 8, Pp: 100, RankedScore: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpdateUserStats(ctx, sqlc.UpdateUserStatsParams{UserID: imp.ID, Mode: 8, Pp: 900, RankedScore: 90}); err != nil {
+		t.Fatal(err)
+	}
+	country := "ZZ"
+	byPP, err := q.ListLeaderboardByPP(ctx, sqlc.ListLeaderboardByPPParams{Mode: 8, Country: &country, MaxRows: 50})
+	if err != nil || len(byPP) != 1 || byPP[0].User.ID != local.ID {
+		t.Fatalf("ListLeaderboardByPP = %+v, %v", byPP, err)
+	}
+	if n, err := q.CountLeaderboardByPP(ctx, sqlc.CountLeaderboardByPPParams{Mode: 8, Country: &country}); err != nil || n != 1 {
+		t.Fatalf("CountLeaderboardByPP = %d, %v", n, err)
+	}
+	byScore, err := q.ListLeaderboardByScore(ctx, sqlc.ListLeaderboardByScoreParams{Mode: 8, Country: &country, MaxRows: 50})
+	if err != nil || len(byScore) != 1 || byScore[0].User.ID != local.ID {
+		t.Fatalf("ListLeaderboardByScore = %+v (zero-score user %d), %v", byScore, zero.ID, err)
+	}
+	if n, err := q.CountLeaderboardByScore(ctx, sqlc.CountLeaderboardByScoreParams{Mode: 8, Country: &country}); err != nil || n != 1 {
+		t.Fatalf("CountLeaderboardByScore = %d, %v", n, err)
+	}
+
+	setID := int32(900000 + local.ID)
+	if err := q.UpsertBeatmapset(ctx, sqlc.UpsertBeatmapsetParams{ID: setID, Artist: "a", Title: "t", Creator: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	md5 := (uuid.NewString() + "00000000")[:32]
+	if err := q.UpsertBeatmap(ctx, sqlc.UpsertBeatmapParams{ID: setID, SetID: setID, Md5: md5, Filename: "f.osu", Version: "v", Status: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if maps, err := q.ListBeatmapsByMD5s(ctx, []string{md5, "missing"}); err != nil || len(maps) != 1 || maps[0].ID != setID {
+		t.Fatalf("ListBeatmapsByMD5s = %+v, %v", maps, err)
+	}
+	if maps, err := q.ListBeatmapsByIDs(ctx, []int32{setID}); err != nil || len(maps) != 1 {
+		t.Fatalf("ListBeatmapsByIDs = %+v, %v", maps, err)
+	}
+	if maps, err := q.ListBeatmapsBySetIDs(ctx, []int32{setID}); err != nil || len(maps) != 1 {
+		t.Fatalf("ListBeatmapsBySetIDs = %+v, %v", maps, err)
+	}
+	if sets, err := q.ListBeatmapsetsByIDs(ctx, []int32{setID, -1}); err != nil || len(sets) != 1 {
+		t.Fatalf("ListBeatmapsetsByIDs = %+v, %v", sets, err)
+	}
+	if _, err := q.AddFavourite(ctx, sqlc.AddFavouriteParams{UserID: local.ID, SetID: setID}); err != nil {
+		t.Fatal(err)
+	}
+	if favs, err := q.CountFavouritesBySetIDs(ctx, []int32{setID}); err != nil || len(favs) != 1 || favs[0].Favourites != 1 {
+		t.Fatalf("CountFavouritesBySetIDs = %+v, %v", favs, err)
+	}
+	if err := q.UpsertRating(ctx, sqlc.UpsertRatingParams{UserID: local.ID, MapMd5: md5, Rating: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := q.ListBeatmapsetRatings(ctx, []int32{setID}); err != nil || len(r) != 1 || r[0].AvgRating != 8 {
+		t.Fatalf("ListBeatmapsetRatings = %+v, %v", r, err)
+	}
+
+	for _, s := range []sqlc.CreateScoreParams{
+		{MapMd5: md5, UserID: local.ID, Mode: 0, Score: 1000, Pp: 10, Grade: "A", Passed: true, Status: 2},
+		{MapMd5: md5, UserID: imp.ID, Mode: 0, Score: 5000, Pp: 50, Grade: "S", Passed: true, Status: 2},
+	} {
+		if _, err := q.CreateScore(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	board, err := q.ListWebMapLeaderboard(ctx, sqlc.ListWebMapLeaderboardParams{MapMd5: md5, Mode: 0, MaxRows: 50})
+	if err != nil || len(board) != 1 || board[0].User.ID != local.ID {
+		t.Fatalf("ListWebMapLeaderboard = %+v, %v", board, err)
+	}
+	if board, err := q.ListWebMapLeaderboard(ctx, sqlc.ListWebMapLeaderboardParams{MapMd5: md5, Mode: 0, MaxRows: 50, RowOffset: 1}); err != nil || len(board) != 0 {
+		t.Fatalf("offset ListWebMapLeaderboard = %+v, %v", board, err)
+	}
+	if r, err := q.GetWebScoreRank(ctx, sqlc.GetWebScoreRankParams{MapMd5: md5, Mode: 0, Score: 1000}); err != nil || r != 1 {
+		t.Fatalf("GetWebScoreRank = %d, %v", r, err)
+	}
+	if best, err := q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{UserID: local.ID, Mode: 0, MaxRows: 10}); err != nil || len(best) != 1 {
+		t.Fatalf("ListUserBestScoresWithMaps = %+v, %v", best, err)
+	}
+
+	// Registration relies on these constraint names to report a lost race.
+	for constraint, p := range map[string]sqlc.CreateUserParams{
+		"users_safe_name_key": {Name: "x", SafeName: local.SafeName, Email: uuid.NewString() + "@example.com", PwBcrypt: "x"},
+		"users_email_key":     {Name: "x", SafeName: uuid.NewString(), Email: local.Email, PwBcrypt: "x"},
+	} {
+		var pgErr *pgconn.PgError
+		if _, err := q.CreateUser(ctx, p); !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != constraint {
+			t.Fatalf("CreateUser duplicate = %v, want %s", err, constraint)
+		}
 	}
 }

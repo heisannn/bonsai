@@ -30,3 +30,19 @@ TooManyRequests:
         $ref: './schemas.yaml#/ErrorResponse'
       example:
         error: too many requests
+Forbidden:
+  description: '`Origin` が許可されたオリジン（CORS_ORIGINS）ではありません'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: origin not allowed
+UnsupportedMediaType:
+  description: '`Content-Type` が `application/json` ではありません'
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: content type must be application/json

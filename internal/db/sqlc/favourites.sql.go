@@ -26,15 +26,35 @@ func (q *Queries) AddFavourite(ctx context.Context, arg AddFavouriteParams) (int
 	return result.RowsAffected(), nil
 }
 
-const countBeatmapsetFavourites = `-- name: CountBeatmapsetFavourites :one
-SELECT count(*) FROM favourites WHERE set_id = $1
+const countFavouritesBySetIDs = `-- name: CountFavouritesBySetIDs :many
+SELECT set_id, count(*)::int AS favourites
+FROM favourites WHERE set_id = ANY($1::int[])
+GROUP BY set_id
 `
 
-func (q *Queries) CountBeatmapsetFavourites(ctx context.Context, setID int32) (int64, error) {
-	row := q.db.QueryRow(ctx, countBeatmapsetFavourites, setID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+type CountFavouritesBySetIDsRow struct {
+	SetID      int32
+	Favourites int32
+}
+
+func (q *Queries) CountFavouritesBySetIDs(ctx context.Context, setIds []int32) ([]CountFavouritesBySetIDsRow, error) {
+	rows, err := q.db.Query(ctx, countFavouritesBySetIDs, setIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountFavouritesBySetIDsRow{}
+	for rows.Next() {
+		var i CountFavouritesBySetIDsRow
+		if err := rows.Scan(&i.SetID, &i.Favourites); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFavouriteSetIDs = `-- name: ListFavouriteSetIDs :many

@@ -4,7 +4,7 @@ getCurrentUser:
     tags: [Users]
     operationId: getCurrentUser
     summary: ログイン中のユーザーを取得する
-    description: ユーザーの既定モードの統計を返します。
+    description: '`osu`（`variant` 省略時は vanilla）の統計を返します。'
     security:
       - SessionCookie: []
       - BearerAuth: []
@@ -50,7 +50,14 @@ getUser:
     tags: [Users]
     operationId: getUser
     summary: ユーザーを取得する
-    description: ユーザーの既定モードの統計を返します。
+    description: |
+      `osu`（`variant` 省略時は vanilla）の統計を返します。
+
+      認証は任意です。制限中のユーザーは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
     parameters:
       - $ref: '../components/parameters.yaml#/UserPathParam'
       - $ref: '../components/parameters.yaml#/VariantParam'
@@ -61,6 +68,8 @@ getUser:
           application/json:
             schema:
               $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
       '404':
         $ref: '../components/responses.yaml#/NotFound'
 
@@ -70,6 +79,10 @@ getUserByMode:
     tags: [Users]
     operationId: getUserByMode
     summary: ユーザーを、指定したモードの統計付きで取得する
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
     parameters:
       - $ref: '../components/parameters.yaml#/UserPathParam'
       - $ref: '../components/parameters.yaml#/ModePathParam'
@@ -95,9 +108,15 @@ getUserScores:
     description: |
       - `best`: pp の高い順。各スコアに `weight` が付きます。
       - `firsts`: 1 位を取っている譜面のスコア。
-      - `recent`: 直近 24 時間のスコア。`include_fails` が真のときは失敗したプレイも含みます。
+      - `recent`: 新しい順のスコア（期間の制限はありません）。`include_fails` が真のときは失敗したプレイも含みます。
 
-      各スコアには `beatmap`・`beatmapset`・`user` が付きます。
+      各スコアには `beatmap`・`beatmapset`・`user` が付きます。bonsai が譜面セットを知らない譜面では `beatmapset` を省きます。
+
+      認証は任意です。制限中のユーザーのスコアは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
     parameters:
       - $ref: '../components/parameters.yaml#/UserPathParam'
       - name: type

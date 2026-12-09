@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -22,11 +21,11 @@ func (s *Server) GetBeatmapset(c *echo.Context, id api.BeatmapsetPathParam) erro
 	if err != nil {
 		return err
 	}
-	out, err := s.beatmapsetExtended(ctx, set)
+	out, err := s.beatmapsetsExtended(ctx, []sqlc.Beatmapset{set})
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, out)
+	return c.JSON(http.StatusOK, out[0])
 }
 
 // GetBeatmap handles GET /api/v2/beatmaps/{beatmap}.
@@ -90,15 +89,22 @@ func (s *Server) GetBeatmapScores(c *echo.Context, id api.BeatmapPathParam, para
 	}
 	limit, offset := page(params.Limit, params.Offset, 100)
 
-	q := sqlc.ListMapLeaderboardParams{
-		MapMd5: bm.Md5, Mode: mode, OrderByPp: ordersByPP(mode), MaxRows: offset + limit,
+	q := sqlc.ListWebMapLeaderboardParams{
+		MapMd5: bm.Md5, Mode: mode, OrderByPp: ordersByPP(mode), MaxRows: limit, RowOffset: offset,
 		FriendsOnly: scope == api.BeatmapScoreScopeFriends,
 	}
 	if viewer != nil {
 		q.ViewerID = viewer.ID
 	}
 	if params.Mods != nil && len(*params.Mods) > 0 {
-		mods := ppy.AcronymsToMods(*params.Mods)
+		acronyms := make([]string, len(*params.Mods))
+		for i, a := range *params.Mods {
+			acronyms[i] = strings.ToUpper(strings.TrimSpace(a))
+			if !ppy.KnownAcronym(acronyms[i]) {
+				return badRequest(c, "unknown mod "+a)
+			}
+		}
+		mods := ppy.AcronymsToMods(acronyms)
 		q.Mods = &mods
 	}
 	switch {
@@ -108,27 +114,13 @@ func (s *Server) GetBeatmapScores(c *echo.Context, id api.BeatmapPathParam, para
 		code := strings.ToUpper(*params.Country)
 		q.Country = &code
 	}
-	rows, err := s.q.ListMapLeaderboard(ctx, q)
+	rows, err := s.q.ListWebMapLeaderboard(ctx, q)
 	if err != nil {
 		return err
-	}
-	rows = rows[min(int(offset), len(rows)):]
-
-	ids := make([]int32, len(rows))
-	for i, r := range rows {
-		ids[i] = r.Score.UserID
-	}
-	users, err := s.q.ListUsersByIDs(ctx, slices.Compact(slices.Sorted(slices.Values(ids))))
-	if err != nil {
-		return err
-	}
-	byID := make(map[int32]sqlc.User, len(users))
-	for _, u := range users {
-		byID[u.ID] = u
 	}
 	out := api.BeatmapScores{Scores: make([]api.Score, len(rows))}
 	for i, r := range rows {
-		out.Scores[i] = s.leaderboardScore(r.Score, bm.ID, byID[r.Score.UserID])
+		out.Scores[i] = s.leaderboardScore(r.Score, bm.ID, r.User)
 	}
 
 	if viewer != nil {
@@ -158,7 +150,7 @@ func (s *Server) viewerScore(c *echo.Context, viewer sqlc.User, bm sqlc.Beatmap,
 	if err != nil {
 		return nil, err
 	}
-	pos, err := s.q.GetScoreRank(ctx, sqlc.GetScoreRankParams{
+	pos, err := s.q.GetWebScoreRank(ctx, sqlc.GetWebScoreRankParams{
 		MapMd5: bm.Md5, Mode: mode, OrderByPp: ordersByPP(mode), Pp: best.Pp, Score: best.Score,
 	})
 	if err != nil {

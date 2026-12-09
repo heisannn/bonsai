@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,7 +24,7 @@ func (s *Server) GetScore(c *echo.Context, id api.ScorePathParam) error {
 	if err != nil || !found {
 		return err
 	}
-	return c.JSON(http.StatusOK, s.localScoreJSON(row.Score, row.Beatmap, row.Beatmapset, &row.User))
+	return c.JSON(http.StatusOK, s.localScoreJSON(row.Score, row.Beatmap, &row.Beatmapset, &row.User))
 }
 
 // visibleScore loads a score whose player the viewer may see. When found is
@@ -78,14 +79,14 @@ func (s *Server) DownloadScoreReplay(c *echo.Context, id api.ScorePathParam) err
 		MapMD5:        sc.MapMd5,
 		PlayerName:    u.Name,
 		ReplayMD5:     replayMD5(sc, u.Name),
-		N300:          uint16(sc.N300),
-		N100:          uint16(sc.N100),
-		N50:           uint16(sc.N50),
-		NGeki:         uint16(sc.Ngeki),
-		NKatu:         uint16(sc.Nkatu),
-		NMiss:         uint16(sc.Nmiss),
-		Score:         int32(sc.Score),
-		MaxCombo:      uint16(sc.MaxCombo),
+		N300:          clampU16(sc.N300),
+		N100:          clampU16(sc.N100),
+		N50:           clampU16(sc.N50),
+		NGeki:         clampU16(sc.Ngeki),
+		NKatu:         clampU16(sc.Nkatu),
+		NMiss:         clampU16(sc.Nmiss),
+		Score:         int32(min(max(sc.Score, 0), math.MaxInt32)),
+		MaxCombo:      clampU16(sc.MaxCombo),
 		Perfect:       sc.Perfect,
 		Mods:          sc.Mods,
 		PlayedAt:      sc.PlayedAt,
@@ -96,6 +97,9 @@ func (s *Server) DownloadScoreReplay(c *echo.Context, id api.ScorePathParam) err
 	c.Response().Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	return c.Blob(http.StatusOK, "application/x-osu-replay", data)
 }
+
+// clampU16 fits a stored count into the .osr header's uint16 field.
+func clampU16(n int32) uint16 { return uint16(min(max(n, 0), math.MaxUint16)) }
 
 func rulesetName(mode int16) string {
 	r, _ := modeToRuleset(mode)

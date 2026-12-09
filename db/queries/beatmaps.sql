@@ -24,6 +24,18 @@ SELECT * FROM beatmaps WHERE filename = $1 ORDER BY last_update DESC LIMIT 1;
 -- name: ListBeatmapsBySetID :many
 SELECT * FROM beatmaps WHERE set_id = $1 ORDER BY stars, id;
 
+-- name: ListBeatmapsBySetIDs :many
+SELECT * FROM beatmaps WHERE set_id = ANY(@set_ids::int[]) ORDER BY set_id, stars, id;
+
+-- name: ListBeatmapsByIDs :many
+SELECT * FROM beatmaps WHERE id = ANY(@ids::int[]);
+
+-- name: ListBeatmapsByMD5s :many
+SELECT * FROM beatmaps WHERE md5 = ANY(CAST(@md5s::text[] AS bpchar[]));
+
+-- name: ListBeatmapsetsByIDs :many
+SELECT * FROM beatmapsets WHERE id = ANY(@ids::int[]);
+
 -- name: ListBeatmapsByFilenames :many
 SELECT * FROM beatmaps WHERE filename = ANY(@filenames::text[]);
 

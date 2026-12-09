@@ -3,6 +3,7 @@ package webapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -127,8 +128,15 @@ func (s *Server) GetUserScores(c *echo.Context, ref api.UserPathParam, kind api.
 		rows, err = s.q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{
 			UserID: u.ID, Mode: mode, MaxRows: limit, RowOffset: offset,
 		})
+		if err != nil {
+			break
+		}
+		var sets map[int32]sqlc.Beatmapset
+		if sets, err = s.setsOf(ctx, rows); err != nil {
+			break
+		}
 		for i, r := range rows {
-			sc := s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u)
+			sc := s.localScoreJSON(r.Score, r.Beatmap, lookup(sets, r.Beatmap.SetID), &u)
 			sc.Weight = weight(r.Score.Pp, i+int(offset))
 			out = append(out, sc)
 		}
@@ -138,7 +146,7 @@ func (s *Server) GetUserScores(c *echo.Context, ref api.UserPathParam, kind api.
 			UserID: u.ID, Mode: mode, OrderByPp: ordersByPP(mode), MaxRows: limit, RowOffset: offset,
 		})
 		for _, r := range rows {
-			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u))
+			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, &r.Beatmapset, &u))
 		}
 	case api.Recent:
 		var rows []sqlc.ListUserRecentScoresRow
@@ -147,7 +155,7 @@ func (s *Server) GetUserScores(c *echo.Context, ref api.UserPathParam, kind api.
 			MaxRows: limit, RowOffset: offset,
 		})
 		for _, r := range rows {
-			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u))
+			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, &r.Beatmapset, &u))
 		}
 	}
 	if err != nil {
@@ -195,58 +203,127 @@ func (s *Server) mergedBestScores(ctx context.Context, u sqlc.User, mode int16, 
 		localByMD5[r.Score.MapMd5] = r
 	}
 	merged, _ := impersonate.MergeBestScores(banchoEntries, localEntries)
+	merged = merged[min(int(offset), len(merged)):]
+	merged = merged[:min(int(limit), len(merged))]
 
-	start := min(int(offset), len(merged))
-	end := min(start+int(limit), len(merged))
-	out := make([]api.Score, 0, end-start)
-	for i := start; i < end; i++ {
-		e := merged[i]
+	// Load every map and set the page needs up front: Bancho scores by
+	// beatmap id, falling back to md5, and sets for both sides.
+	var mapIDs []int32
+	var md5s []string
+	for _, e := range merged {
+		if !e.IsLocal {
+			r := banchoByKey[e.MapKey()]
+			mapIDs = append(mapIDs, r.BeatmapID)
+			if r.MapMd5 != "" {
+				md5s = append(md5s, r.MapMd5)
+			}
+		}
+	}
+	byID, byMD5 := map[int32]sqlc.Beatmap{}, map[string]sqlc.Beatmap{}
+	if len(mapIDs) > 0 {
+		maps, err := s.q.ListBeatmapsByIDs(ctx, mapIDs)
+		if err != nil {
+			return nil, err
+		}
+		if len(md5s) > 0 {
+			more, err := s.q.ListBeatmapsByMD5s(ctx, md5s)
+			if err != nil {
+				return nil, err
+			}
+			maps = append(maps, more...)
+		}
+		for _, bm := range maps {
+			byID[bm.ID], byMD5[bm.Md5] = bm, bm
+		}
+	}
+	var setIDs []int32
+	for _, bm := range byID {
+		setIDs = append(setIDs, bm.SetID)
+	}
+	for _, e := range merged {
+		if e.IsLocal {
+			setIDs = append(setIDs, localByMD5[e.MapMD5].Beatmap.SetID)
+		}
+	}
+	sets, err := s.setsByID(ctx, setIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]api.Score, len(merged))
+	for i, e := range merged {
 		var sc api.Score
 		if e.IsLocal {
 			r := localByMD5[e.MapMD5]
-			sc = s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u)
+			sc = s.localScoreJSON(r.Score, r.Beatmap, lookup(sets, r.Beatmap.SetID), &u)
 			src := api.Local
 			sc.Source = &src
 		} else {
-			if sc, err = s.banchoScoreJSON(ctx, banchoByKey[e.MapKey()], u); err != nil {
-				return nil, err
+			r := banchoByKey[e.MapKey()]
+			bm, ok := byID[r.BeatmapID]
+			if !ok && r.MapMd5 != "" {
+				bm, ok = byMD5[r.MapMd5]
 			}
+			var known *sqlc.Beatmap
+			if ok {
+				known = &bm
+			}
+			sc = s.banchoScoreJSON(r, known, sets, u)
 		}
-		sc.Weight = weight(e.PP, i)
-		out = append(out, sc)
+		sc.Weight = weight(e.PP, int(offset)+i)
+		out[i] = sc
 	}
 	return out, nil
 }
 
-// banchoScoreJSON renders a synced Bancho best score, attaching the map when
-// bonsai knows it.
-func (s *Server) banchoScoreJSON(ctx context.Context, r sqlc.BanchoBestScore, u sqlc.User) (api.Score, error) {
+// banchoScoreJSON renders a synced Bancho best score, attaching the map and
+// set when bonsai knows them.
+func (s *Server) banchoScoreJSON(r sqlc.BanchoBestScore, bm *sqlc.Beatmap, sets map[int32]sqlc.Beatmapset, u sqlc.User) api.Score {
 	sc := scoreJSON(banchoFields(r), r.BeatmapID)
 	src := api.Bancho
 	sc.Source = &src
 	uc := s.userCompact(u)
 	sc.User = &uc
-
-	bm, err := s.q.GetBeatmapByID(ctx, r.BeatmapID)
-	if isNotFound(err) && r.MapMd5 != "" {
-		bm, err = s.q.GetBeatmapByMD5(ctx, r.MapMd5)
+	if bm == nil {
+		return sc
 	}
-	if isNotFound(err) {
-		return sc, nil
-	}
-	if err != nil {
-		return sc, err
-	}
-	b := beatmapJSON(bm)
+	b := beatmapJSON(*bm)
 	sc.Beatmap = &b
-	set, err := s.q.GetBeatmapset(ctx, bm.SetID)
-	if isNotFound(err) {
-		return sc, nil
+	if set, ok := sets[bm.SetID]; ok {
+		bs := s.beatmapsetCompact(set)
+		sc.Beatmapset = &bs
 	}
+	return sc
+}
+
+// setsOf loads the sets of rows' maps in one query.
+func (s *Server) setsOf(ctx context.Context, rows []sqlc.ListUserBestScoresWithMapsRow) (map[int32]sqlc.Beatmapset, error) {
+	ids := make([]int32, len(rows))
+	for i, r := range rows {
+		ids[i] = r.Beatmap.SetID
+	}
+	return s.setsByID(ctx, ids)
+}
+
+func (s *Server) setsByID(ctx context.Context, ids []int32) (map[int32]sqlc.Beatmapset, error) {
+	out := map[int32]sqlc.Beatmapset{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	sets, err := s.q.ListBeatmapsetsByIDs(ctx, slices.Compact(slices.Sorted(slices.Values(ids))))
 	if err != nil {
-		return sc, err
+		return nil, err
 	}
-	bs := s.beatmapsetCompact(set)
-	sc.Beatmapset = &bs
-	return sc, nil
+	for _, set := range sets {
+		out[set.ID] = set
+	}
+	return out, nil
+}
+
+// lookup returns a pointer to m[k], or nil when k is missing.
+func lookup[K comparable, V any](m map[K]V, k K) *V {
+	if v, ok := m[k]; ok {
+		return &v
+	}
+	return nil
 }

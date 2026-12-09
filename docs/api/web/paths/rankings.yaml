@@ -4,6 +4,12 @@ getRankings:
     tags: [Rankings]
     operationId: getRankings
     summary: ランキングを取得する
+    description: |
+      - `performance`: pp を持つユーザーを pp の高い順に並べます。
+      - `score`: ranked score を持つユーザーを ranked score の高い順に並べます。
+
+      `global_rank` はこの一覧での順位です。`country` を指定したときは `country_rank` に順位が入り、`global_rank` は `null` です。
+      オフセット（`(page - 1) * limit`）が 10000 を超えると 400 を返します。
     parameters:
       - $ref: '../components/parameters.yaml#/ModePathParam'
       - name: type
@@ -22,7 +28,15 @@ getRankings:
           format: int32
           minimum: 1
           default: 1
-      - $ref: '../components/parameters.yaml#/LimitParam'
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 50
+          default: 50
     responses:
       '200':
         description: OK

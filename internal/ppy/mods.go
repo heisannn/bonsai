@@ -42,6 +42,19 @@ func ModsToAcronyms(mods int32) []string {
 	return out
 }
 
+// KnownAcronym reports whether a is NM or a stable mod's acronym.
+func KnownAcronym(a string) bool {
+	if a == "NM" {
+		return true
+	}
+	for _, m := range legacyMods {
+		if m.acronym == a {
+			return true
+		}
+	}
+	return false
+}
+
 // AcronymsToMods converts API v2 acronyms to a stable bitmask, restoring the
 // implied DT and SD bits stable expects with NC and PF.
 func AcronymsToMods(acronyms []string) int32 {

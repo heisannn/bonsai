@@ -42,7 +42,7 @@ getBeatmapScores:
     summary: 譜面のリーダーボードを取得する
     description: |
       `type` が `country`・`friends` のときはログインが必要です（未ログインなら 401）。
-      各スコアには `user` が付きます。
+      各スコアには `user` が付きます。Bancho と紐づいたユーザー（`bonsai_impersonation`）のスコアは含みません。
     security:
       - {}
       - SessionCookie: []
@@ -54,7 +54,7 @@ getBeatmapScores:
       - name: mods
         in: query
         required: false
-        description: 'mod の acronym で絞り込みます（例 `mods=HD&mods=HR`）。`NM` は mod なしを表します。'
+        description: 'mod の acronym で絞り込みます（例 `mods=HD&mods=HR`）。大文字・小文字は区別しません。`NM` は mod なしを表します。未知の acronym は 400 です。'
         style: form
         explode: true
         schema:

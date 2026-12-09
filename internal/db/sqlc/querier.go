@@ -14,8 +14,9 @@ import (
 type Querier interface {
 	AddFavourite(ctx context.Context, arg AddFavouriteParams) (int64, error)
 	AddFriend(ctx context.Context, arg AddFriendParams) error
-	CountBeatmapsetFavourites(ctx context.Context, setID int32) (int64, error)
-	CountLeaderboard(ctx context.Context, arg CountLeaderboardParams) (int64, error)
+	CountFavouritesBySetIDs(ctx context.Context, setIds []int32) ([]CountFavouritesBySetIDsRow, error)
+	CountLeaderboardByPP(ctx context.Context, arg CountLeaderboardByPPParams) (int64, error)
+	CountLeaderboardByScore(ctx context.Context, arg CountLeaderboardByScoreParams) (int64, error)
 	CountMapLeaderboard(ctx context.Context, arg CountMapLeaderboardParams) (int64, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (Comment, error)
 	CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) (DirectMessage, error)
@@ -42,7 +43,6 @@ type Querier interface {
 	GetBeatmapByID(ctx context.Context, id int32) (Beatmap, error)
 	GetBeatmapByMD5(ctx context.Context, md5 string) (Beatmap, error)
 	GetBeatmapset(ctx context.Context, id int32) (Beatmapset, error)
-	GetBeatmapsetRating(ctx context.Context, setID int32) (GetBeatmapsetRatingRow, error)
 	GetBestScore(ctx context.Context, arg GetBestScoreParams) (Score, error)
 	GetChannel(ctx context.Context, name string) (Channel, error)
 	// Rank among unrestricted local users of the same country by pp; 0 when the user has no pp.
@@ -60,6 +60,8 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id int32) (User, error)
 	GetUserBySafeName(ctx context.Context, safeName string) (User, error)
 	GetUserStats(ctx context.Context, arg GetUserStatsParams) (UserStat, error)
+	// GetScoreRank among the scores ListWebMapLeaderboard shows.
+	GetWebScoreRank(ctx context.Context, arg GetWebScoreRankParams) (int32, error)
 	GetWebSession(ctx context.Context, tokenHash []byte) (GetWebSessionRow, error)
 	HasRated(ctx context.Context, arg HasRatedParams) (bool, error)
 	IncrementBeatmapPlays(ctx context.Context, arg IncrementBeatmapPlaysParams) error
@@ -68,12 +70,22 @@ type Querier interface {
 	IsFriend(ctx context.Context, arg IsFriendParams) (bool, error)
 	ListBanchoBestScores(ctx context.Context, arg ListBanchoBestScoresParams) ([]BanchoBestScore, error)
 	ListBeatmapsByFilenames(ctx context.Context, filenames []string) ([]Beatmap, error)
+	ListBeatmapsByIDs(ctx context.Context, ids []int32) ([]Beatmap, error)
+	ListBeatmapsByMD5s(ctx context.Context, md5s []string) ([]Beatmap, error)
 	ListBeatmapsBySetID(ctx context.Context, setID int32) ([]Beatmap, error)
+	ListBeatmapsBySetIDs(ctx context.Context, setIds []int32) ([]Beatmap, error)
+	// Average rating per set; sets without ratings have no row.
+	ListBeatmapsetRatings(ctx context.Context, setIds []int32) ([]ListBeatmapsetRatingsRow, error)
+	ListBeatmapsetsByIDs(ctx context.Context, ids []int32) ([]Beatmapset, error)
 	ListChannels(ctx context.Context) ([]Channel, error)
 	ListComments(ctx context.Context, arg ListCommentsParams) ([]ListCommentsRow, error)
 	ListFavouriteSetIDs(ctx context.Context, userID int32) ([]int32, error)
 	ListFriendIDs(ctx context.Context, userID int32) ([]int32, error)
-	ListLeaderboard(ctx context.Context, arg ListLeaderboardParams) ([]ListLeaderboardRow, error)
+	// Unrestricted local users with pp, best first; walks user_stats_mode_pp_idx.
+	ListLeaderboardByPP(ctx context.Context, arg ListLeaderboardByPPParams) ([]ListLeaderboardByPPRow, error)
+	// Unrestricted local users with ranked score, best first; walks
+	// user_stats_mode_ranked_score_idx.
+	ListLeaderboardByScore(ctx context.Context, arg ListLeaderboardByScoreParams) ([]ListLeaderboardByScoreRow, error)
 	// Best scores on a map. Nullable filters are skipped when NULL; friends_only keeps
 	// the viewer and their friends.
 	ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboardParams) ([]ListMapLeaderboardRow, error)
@@ -85,6 +97,8 @@ type Querier interface {
 	ListScoresForRecalc(ctx context.Context, arg ListScoresForRecalcParams) ([]ListScoresForRecalcRow, error)
 	ListUnreadDirectMessages(ctx context.Context, toID int32) ([]ListUnreadDirectMessagesRow, error)
 	ListUserBestScores(ctx context.Context, arg ListUserBestScoresParams) ([]Score, error)
+	// Like ListUserBestScores, so a map whose set row is missing still counts;
+	// callers load sets with ListBeatmapsetsByIDs.
 	ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBestScoresWithMapsParams) ([]ListUserBestScoresWithMapsRow, error)
 	// Best scores that no unrestricted local user beats on a leaderboard map; ties
 	// go to the earlier (smaller id) score. Impersonation users are excluded.
@@ -93,6 +107,9 @@ type Querier interface {
 	ListUserStats(ctx context.Context, userID int32) ([]UserStat, error)
 	ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsForRecalcParams) ([]ListUserStatsForRecalcRow, error)
 	ListUsersByIDs(ctx context.Context, ids []int32) ([]User, error)
+	// ListMapLeaderboard for api.*: impersonation users are left out, as in
+	// ListUserFirstPlaceScores and the rankings, and paging happens in SQL.
+	ListWebMapLeaderboard(ctx context.Context, arg ListWebMapLeaderboardParams) ([]ListWebMapLeaderboardRow, error)
 	MarkAllDirectMessagesRead(ctx context.Context, toID int32) error
 	MarkDirectMessagesRead(ctx context.Context, arg MarkDirectMessagesReadParams) error
 	RemoveFriend(ctx context.Context, arg RemoveFriendParams) error

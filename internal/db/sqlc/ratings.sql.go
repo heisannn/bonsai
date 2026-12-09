@@ -20,25 +20,6 @@ func (q *Queries) GetAverageRating(ctx context.Context, mapMd5 string) (float64,
 	return average, err
 }
 
-const getBeatmapsetRating = `-- name: GetBeatmapsetRating :one
-SELECT COALESCE(avg(r.rating), 0)::double precision AS avg_rating,
-       count(r.rating)::int AS rating_count
-FROM ratings r JOIN beatmaps b ON b.md5 = r.map_md5
-WHERE b.set_id = $1
-`
-
-type GetBeatmapsetRatingRow struct {
-	AvgRating   float64
-	RatingCount int32
-}
-
-func (q *Queries) GetBeatmapsetRating(ctx context.Context, setID int32) (GetBeatmapsetRatingRow, error) {
-	row := q.db.QueryRow(ctx, getBeatmapsetRating, setID)
-	var i GetBeatmapsetRatingRow
-	err := row.Scan(&i.AvgRating, &i.RatingCount)
-	return i, err
-}
-
 const hasRated = `-- name: HasRated :one
 SELECT EXISTS (SELECT 1 FROM ratings WHERE user_id = $1 AND map_md5 = $2)
 `
@@ -53,6 +34,39 @@ func (q *Queries) HasRated(ctx context.Context, arg HasRatedParams) (bool, error
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listBeatmapsetRatings = `-- name: ListBeatmapsetRatings :many
+SELECT b.set_id, avg(r.rating)::double precision AS avg_rating
+FROM ratings r JOIN beatmaps b ON b.md5 = r.map_md5
+WHERE b.set_id = ANY($1::int[])
+GROUP BY b.set_id
+`
+
+type ListBeatmapsetRatingsRow struct {
+	SetID     int32
+	AvgRating float64
+}
+
+// Average rating per set; sets without ratings have no row.
+func (q *Queries) ListBeatmapsetRatings(ctx context.Context, setIds []int32) ([]ListBeatmapsetRatingsRow, error) {
+	rows, err := q.db.Query(ctx, listBeatmapsetRatings, setIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBeatmapsetRatingsRow{}
+	for rows.Next() {
+		var i ListBeatmapsetRatingsRow
+		if err := rows.Scan(&i.SetID, &i.AvgRating); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertRating = `-- name: UpsertRating :exec

@@ -15,7 +15,7 @@ ModeQueryParam:
   name: mode
   in: query
   required: false
-  description: 省略時はユーザーの既定モード、または譜面のモード
+  description: 省略時は `osu`。譜面のリーダーボードでは譜面のモード
   schema:
     $ref: './schemas.yaml#/Ruleset'
 UserPathParam:
@@ -72,6 +72,7 @@ OffsetParam:
   name: offset
   in: query
   required: false
+  description: 10000 を超える値は 10000 として扱います。
   schema:
     type: integer
     format: int32
