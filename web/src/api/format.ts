@@ -86,3 +86,29 @@ const VARIANT_LABELS: Record<RulesetVariant, string> = {
 export function variantLabel(variant: RulesetVariant): string {
   return VARIANT_LABELS[variant];
 }
+
+const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+const dateTimeFormat = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return MISSING;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? MISSING : dateFormat.format(date);
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return MISSING;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? MISSING : dateTimeFormat.format(date);
+}
+
+export function formatStars(stars: number): string {
+  return Number.isFinite(stars) ? `${twoDecimals.format(stars)}★` : MISSING;
+}
+
+export function formatRank(rank: number | null | undefined): string {
+  return rank === null || rank === undefined ? MISSING : `#${integer.format(rank)}`;
+}
