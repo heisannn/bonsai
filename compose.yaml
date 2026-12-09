@@ -146,6 +146,26 @@ services:
     volumes:
       - bonsai_data:/data:ro
 
+  api:
+    <<: *service
+    build:
+      context: .
+      args:
+        SERVICE: api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: :8080
+      DOMAIN: ${DOMAIN:-localhost}
+      DATABASE_URL: *database-url
+      DATA_DIR: /data
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    volumes:
+      - bonsai_data:/data:ro
+
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -161,6 +181,7 @@ services:
       - beatmaps
       - avatars
       - assets
+      - api
 
 volumes:
   postgres_data:

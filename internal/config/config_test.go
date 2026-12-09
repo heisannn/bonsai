@@ -45,6 +45,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		"MENU_ICON_URL":                "https://icon",
 		"MENU_ICON_ONCLICK_URL":        "https://click",
 		"WELCOME_MESSAGE":              "  hi  ",
+		"CORS_ORIGINS":                 "http://localhost:5173, ,https://example.com ",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +59,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 		RedirectOsuURLs: false, DisallowIngameRegistration: true,
 		SeasonalBGs: []string{"https://a.png", "https://b.png"},
 		MenuIconURL: "https://icon", MenuIconOnclickURL: "https://click", WelcomeMessage: "  hi  ",
+		CORSOrigins: []string{"http://localhost:5173", "https://example.com"},
 	}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got  %+v\nwant %+v", c, want)

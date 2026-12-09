@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Builds one bonsai service: docker build --build-arg SERVICE=osu .
-# SERVICE is one of: bancho, osu, beatmaps, avatars, assets.
+# SERVICE is one of: bancho, osu, beatmaps, avatars, assets, api.
 
 FROM golang:1.27-trixie AS build
 ARG SERVICE

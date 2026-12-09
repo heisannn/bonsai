@@ -26,6 +26,7 @@ import (
 	"github.com/heisannn/bonsai/internal/httpserver"
 	"github.com/heisannn/bonsai/internal/osu"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/webapi"
 )
 
 func quietLogger(i do.Injector) {
@@ -155,6 +156,7 @@ func TestServiceGraphsAreComplete(t *testing.T) {
 		"beatmaps": {config.Package, httpserver.Package, beatmaps.Package},
 		"avatars":  {config.Package, httpserver.Package, db.Package, avatars.Package},
 		"assets":   {config.Package, httpserver.Package, assets.Package},
+		"api":      {config.Package, httpserver.Package, db.Package, webapi.Package},
 	} {
 		t.Run(name, func(t *testing.T) {
 			injector, e, err := app.Build(append(pkgs, overrides)...)

@@ -36,6 +36,8 @@ type Config struct {
 	MenuIconURL        string   // MENU_ICON_URL
 	MenuIconOnclickURL string   // MENU_ICON_ONCLICK_URL
 	WelcomeMessage     string   // WELCOME_MESSAGE
+
+	CORSOrigins []string // CORS_ORIGINS, comma-separated origins allowed to call api.*
 }
 
 // Default returns the configuration used for unset variables.
@@ -112,11 +114,8 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 	c.OsuSessionCookie = strings.TrimPrefix(c.OsuSessionCookie, "osu_session=")
 	boolean("REDIRECT_OSU_URLS", &c.RedirectOsuURLs)
 	boolean("DISALLOW_INGAME_REGISTRATION", &c.DisallowIngameRegistration)
-	for _, bg := range strings.Split(getenv("SEASONAL_BGS"), ",") {
-		if bg = strings.TrimSpace(bg); bg != "" {
-			c.SeasonalBGs = append(c.SeasonalBGs, bg)
-		}
-	}
+	c.SeasonalBGs = list(getenv("SEASONAL_BGS"))
+	c.CORSOrigins = list(getenv("CORS_ORIGINS"))
 	str("MENU_ICON_URL", &c.MenuIconURL)
 	str("MENU_ICON_ONCLICK_URL", &c.MenuIconOnclickURL)
 	c.WelcomeMessage = getenv("WELCOME_MESSAGE")
@@ -125,4 +124,15 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("config: %s", strings.Join(errs, "; "))
 	}
 	return c, nil
+}
+
+// list splits a comma-separated variable, dropping blank entries.
+func list(v string) []string {
+	var out []string
+	for item := range strings.SplitSeq(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

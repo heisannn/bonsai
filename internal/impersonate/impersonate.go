@@ -48,7 +48,8 @@ type BestScore struct {
 	IsLocal         bool
 }
 
-func (s BestScore) mapKey() string {
+// MapKey identifies the beatmap MergeBestScores keeps one score for.
+func (s BestScore) MapKey() string {
 	if s.MapMD5 != "" {
 		return s.MapMD5
 	}
@@ -105,8 +106,8 @@ func WeightedAccuracy(scores []BestScore) float64 {
 func MergeBestScores(banchoScores, localScores []BestScore) (merged []BestScore, localEnteredTop100 bool) {
 	byMap := map[string]BestScore{}
 	add := func(s BestScore) {
-		if prev, ok := byMap[s.mapKey()]; !ok || better(s, prev) < 0 {
-			byMap[s.mapKey()] = s
+		if prev, ok := byMap[s.MapKey()]; !ok || better(s, prev) < 0 {
+			byMap[s.MapKey()] = s
 		}
 	}
 	for _, s := range banchoScores {

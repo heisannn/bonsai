@@ -1,4 +1,5 @@
-# Routes the osu! stable subdomains to the bonsai services by Host header.
+# Routes the osu! stable subdomains and the web API (api.*) to the bonsai
+# services by Host header.
 #
 # Plain HTTP on :80 so `docker compose up` works on http://*.localhost:8080
 # without certificates. The host matcher ignores the port in the Host header.
@@ -45,6 +46,11 @@
 	@assets host assets.{$DOMAIN:localhost} assets.ppy.sh
 	handle @assets {
 		import proxy assets:8080
+	}
+
+	@api host api.{$DOMAIN:localhost}
+	handle @api {
+		import proxy api:8080
 	}
 
 	handle {

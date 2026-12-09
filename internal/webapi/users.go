@@ -1,0 +1,252 @@
+package webapi
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/labstack/echo/v5"
+
+	api "github.com/heisannn/bonsai/internal/api/web"
+	"github.com/heisannn/bonsai/internal/auth"
+	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/impersonate"
+)
+
+// GetCurrentUser handles GET /api/v2/me.
+func (s *Server) GetCurrentUser(c *echo.Context, params api.GetCurrentUserParams) error {
+	return s.currentUser(c, api.Osu, params.Variant)
+}
+
+// GetCurrentUserByMode handles GET /api/v2/me/{mode}.
+func (s *Server) GetCurrentUserByMode(c *echo.Context, mode api.ModePathParam, params api.GetCurrentUserByModeParams) error {
+	return s.currentUser(c, mode, params.Variant)
+}
+
+func (s *Server) currentUser(c *echo.Context, ruleset api.Ruleset, variant *api.RulesetVariant) error {
+	viewer, err := s.resolveAuth(c)
+	if err != nil {
+		return err
+	}
+	if viewer == nil {
+		return unauthorized(c)
+	}
+	mode, ok := toMode(ruleset, variant)
+	if !ok {
+		return badRequest(c, "invalid mode or variant")
+	}
+	out, err := s.userExtended(c.Request().Context(), *viewer, mode)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// GetUser handles GET /api/v2/users/{user}.
+func (s *Server) GetUser(c *echo.Context, user api.UserPathParam, params api.GetUserParams) error {
+	return s.userProfile(c, user, api.Osu, params.Variant)
+}
+
+// GetUserByMode handles GET /api/v2/users/{user}/{mode}.
+func (s *Server) GetUserByMode(c *echo.Context, user api.UserPathParam, mode api.ModePathParam, params api.GetUserByModeParams) error {
+	return s.userProfile(c, user, mode, params.Variant)
+}
+
+func (s *Server) userProfile(c *echo.Context, ref string, ruleset api.Ruleset, variant *api.RulesetVariant) error {
+	mode, ok := toMode(ruleset, variant)
+	if !ok {
+		return badRequest(c, "invalid mode or variant")
+	}
+	u, found, err := s.lookupUser(c, ref)
+	if err != nil || !found {
+		return err
+	}
+	out, err := s.userExtended(c.Request().Context(), u, mode)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// lookupUser resolves a numeric id or "@name" the viewer may see. When found
+// is false the 404 has already been written.
+func (s *Server) lookupUser(c *echo.Context, ref string) (u sqlc.User, found bool, err error) {
+	ctx := c.Request().Context()
+	if name, ok := strings.CutPrefix(ref, "@"); ok {
+		u, err = s.q.GetUserBySafeName(ctx, auth.SafeName(name))
+	} else if id, perr := strconv.ParseInt(ref, 10, 32); perr == nil {
+		u, err = s.q.GetUserByID(ctx, int32(id))
+	} else {
+		return u, false, notFound(c)
+	}
+	if isNotFound(err) {
+		return u, false, notFound(c)
+	}
+	if err != nil {
+		return u, false, err
+	}
+	viewer, err := s.resolveAuth(c)
+	if err != nil {
+		return u, false, err
+	}
+	if !canSee(viewer, u) {
+		return u, false, notFound(c)
+	}
+	return u, true, nil
+}
+
+// GetUserScores handles GET /api/v2/users/{user}/scores/{type}.
+func (s *Server) GetUserScores(c *echo.Context, ref api.UserPathParam, kind api.ScoreType, params api.GetUserScoresParams) error {
+	if !kind.Valid() {
+		return badRequest(c, "invalid score type")
+	}
+	ruleset := api.Osu
+	if params.Mode != nil {
+		ruleset = *params.Mode
+	}
+	mode, ok := toMode(ruleset, params.Variant)
+	if !ok {
+		return badRequest(c, "invalid mode or variant")
+	}
+	u, found, err := s.lookupUser(c, ref)
+	if err != nil || !found {
+		return err
+	}
+	limit, offset := page(params.Limit, params.Offset, 100)
+	ctx := c.Request().Context()
+
+	var out []api.Score
+	switch kind {
+	case api.Best:
+		if u.BanchoUserID != nil && isVanilla(mode) {
+			out, err = s.mergedBestScores(ctx, u, mode, limit, offset)
+			break
+		}
+		var rows []sqlc.ListUserBestScoresWithMapsRow
+		rows, err = s.q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{
+			UserID: u.ID, Mode: mode, MaxRows: limit, RowOffset: offset,
+		})
+		for i, r := range rows {
+			sc := s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u)
+			sc.Weight = weight(r.Score.Pp, i+int(offset))
+			out = append(out, sc)
+		}
+	case api.Firsts:
+		var rows []sqlc.ListUserFirstPlaceScoresRow
+		rows, err = s.q.ListUserFirstPlaceScores(ctx, sqlc.ListUserFirstPlaceScoresParams{
+			UserID: u.ID, Mode: mode, OrderByPp: ordersByPP(mode), MaxRows: limit, RowOffset: offset,
+		})
+		for _, r := range rows {
+			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u))
+		}
+	case api.Recent:
+		var rows []sqlc.ListUserRecentScoresRow
+		rows, err = s.q.ListUserRecentScores(ctx, sqlc.ListUserRecentScoresParams{
+			UserID: u.ID, Mode: mode, IncludeFails: params.IncludeFails != nil && *params.IncludeFails,
+			MaxRows: limit, RowOffset: offset,
+		})
+		for _, r := range rows {
+			out = append(out, s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u))
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if out == nil {
+		out = []api.Score{}
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// mergedBestScores is an impersonation user's top 100 as Bancho would show
+// it: synced Bancho best scores with local bonsai plays merged in by
+// impersonate.MergeBestScores, then paged.
+func (s *Server) mergedBestScores(ctx context.Context, u sqlc.User, mode int16, limit, offset int32) ([]api.Score, error) {
+	bancho, err := s.q.ListBanchoBestScores(ctx, sqlc.ListBanchoBestScoresParams{UserID: u.ID, Mode: mode})
+	if err != nil {
+		return nil, err
+	}
+	local, err := s.q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{
+		UserID: u.ID, Mode: mode, MaxRows: 100,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Index both sides by the key MergeBestScores dedupes on, so each merged
+	// entry traces back to its row.
+	banchoByKey := map[string]sqlc.BanchoBestScore{}
+	banchoEntries := make([]impersonate.BestScore, len(bancho))
+	for i, r := range bancho {
+		e := impersonate.BestScore{MapMD5: r.MapMd5, BeatmapID: r.BeatmapID, PP: r.Pp, AccuracyPercent: r.Accuracy, Score: r.Score}
+		banchoEntries[i] = e
+		if _, dup := banchoByKey[e.MapKey()]; !dup {
+			banchoByKey[e.MapKey()] = r
+		}
+	}
+	localByMD5 := map[string]sqlc.ListUserBestScoresWithMapsRow{}
+	localEntries := make([]impersonate.BestScore, len(local))
+	for i, r := range local {
+		localEntries[i] = impersonate.BestScore{
+			MapMD5: r.Score.MapMd5, BeatmapID: r.Beatmap.ID, PP: r.Score.Pp, AccuracyPercent: r.Score.Accuracy,
+			Score: r.Score.Score, IsLocal: true,
+		}
+		localByMD5[r.Score.MapMd5] = r
+	}
+	merged, _ := impersonate.MergeBestScores(banchoEntries, localEntries)
+
+	start := min(int(offset), len(merged))
+	end := min(start+int(limit), len(merged))
+	out := make([]api.Score, 0, end-start)
+	for i := start; i < end; i++ {
+		e := merged[i]
+		var sc api.Score
+		if e.IsLocal {
+			r := localByMD5[e.MapMD5]
+			sc = s.localScoreJSON(r.Score, r.Beatmap, r.Beatmapset, &u)
+			src := api.Local
+			sc.Source = &src
+		} else {
+			if sc, err = s.banchoScoreJSON(ctx, banchoByKey[e.MapKey()], u); err != nil {
+				return nil, err
+			}
+		}
+		sc.Weight = weight(e.PP, i)
+		out = append(out, sc)
+	}
+	return out, nil
+}
+
+// banchoScoreJSON renders a synced Bancho best score, attaching the map when
+// bonsai knows it.
+func (s *Server) banchoScoreJSON(ctx context.Context, r sqlc.BanchoBestScore, u sqlc.User) (api.Score, error) {
+	sc := scoreJSON(banchoFields(r), r.BeatmapID)
+	src := api.Bancho
+	sc.Source = &src
+	uc := s.userCompact(u)
+	sc.User = &uc
+
+	bm, err := s.q.GetBeatmapByID(ctx, r.BeatmapID)
+	if isNotFound(err) && r.MapMd5 != "" {
+		bm, err = s.q.GetBeatmapByMD5(ctx, r.MapMd5)
+	}
+	if isNotFound(err) {
+		return sc, nil
+	}
+	if err != nil {
+		return sc, err
+	}
+	b := beatmapJSON(bm)
+	sc.Beatmap = &b
+	set, err := s.q.GetBeatmapset(ctx, bm.SetID)
+	if isNotFound(err) {
+		return sc, nil
+	}
+	if err != nil {
+		return sc, err
+	}
+	bs := s.beatmapsetCompact(set)
+	sc.Beatmapset = &bs
+	return sc, nil
+}
