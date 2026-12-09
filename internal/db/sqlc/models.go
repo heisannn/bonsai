@@ -199,3 +199,11 @@ type UserStat struct {
 	ACount      int32
 	BanchoRank  int32
 }
+
+type WebSession struct {
+	TokenHash  []byte
+	UserID     int32
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastSeenAt time.Time
+}

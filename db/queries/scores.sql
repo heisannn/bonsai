@@ -97,3 +97,62 @@ WHERE scores.passed
   AND (sqlc.narg(user_id)::int IS NULL OR scores.user_id = sqlc.narg(user_id)::int)
   AND (sqlc.narg(mode)::smallint IS NULL OR scores.mode = sqlc.narg(mode)::smallint)
 ORDER BY scores.user_id, scores.map_md5, scores.mode, scores.id;
+
+-- name: ListUserBestScoresWithMaps :many
+SELECT sqlc.embed(scores), sqlc.embed(beatmaps), sqlc.embed(beatmapsets)
+FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = @user_id
+  AND scores.mode = @mode
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3)
+ORDER BY scores.pp DESC, scores.id DESC
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: ListUserRecentScores :many
+SELECT sqlc.embed(scores), sqlc.embed(beatmaps), sqlc.embed(beatmapsets)
+FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = @user_id
+  AND scores.mode = @mode
+  AND (@include_fails::bool OR scores.passed)
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: ListUserFirstPlaceScores :many
+-- Best scores that no unrestricted local user beats on a leaderboard map; ties
+-- go to the earlier (smaller id) score. Impersonation users are excluded.
+SELECT sqlc.embed(scores), sqlc.embed(beatmaps), sqlc.embed(beatmapsets)
+FROM scores
+JOIN users su ON su.id = scores.user_id
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = @user_id
+  AND su.bancho_user_id IS NULL
+  AND scores.mode = @mode
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3, 5)
+  AND NOT EXISTS (
+    SELECT 1 FROM scores o JOIN users u ON u.id = o.user_id
+    WHERE o.map_md5 = scores.map_md5
+      AND o.mode = scores.mode
+      AND o.status = 2
+      AND o.id <> scores.id
+      AND (u.privileges & 1) = 1
+      AND u.bancho_user_id IS NULL
+      AND CASE WHEN @order_by_pp::bool
+               THEN o.pp > scores.pp OR (o.pp = scores.pp AND o.id < scores.id)
+               ELSE o.score > scores.score OR (o.score = scores.score AND o.id < scores.id) END
+  )
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: GetScoreWithDetails :one
+SELECT sqlc.embed(scores), sqlc.embed(users), sqlc.embed(beatmaps), sqlc.embed(beatmapsets)
+FROM scores
+JOIN users ON users.id = scores.user_id
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.id = $1;

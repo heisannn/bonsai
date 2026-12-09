@@ -50,3 +50,41 @@ ORDER BY user_stats.user_id, user_stats.mode;
 -- submission is updating.
 UPDATE user_stats SET pp = $3, accuracy = $4, bancho_rank = $5
 WHERE user_id = $1 AND mode = $2;
+
+-- name: ListLeaderboard :many
+SELECT sqlc.embed(user_stats), sqlc.embed(users)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = @mode
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text)
+ORDER BY CASE WHEN @order_by_score::bool THEN user_stats.ranked_score::double precision
+              ELSE user_stats.pp::double precision END DESC,
+         user_stats.user_id ASC
+LIMIT @max_rows OFFSET @row_offset;
+
+-- name: CountLeaderboard :one
+SELECT count(*)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = @mode
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND (sqlc.narg(country)::text IS NULL OR users.country = sqlc.narg(country)::text);
+
+-- name: GetCountryRank :one
+-- Rank among unrestricted local users of the same country by pp; 0 when the user has no pp.
+SELECT CASE WHEN s.pp = 0 THEN 0 ELSE (
+    SELECT count(*) + 1 FROM user_stats o JOIN users u ON u.id = o.user_id
+    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1 AND u.bancho_user_id IS NULL
+      AND u.country = su.country
+) END::int AS rank
+FROM user_stats s JOIN users su ON su.id = s.user_id
+WHERE s.user_id = $1 AND s.mode = $2;
+
+-- name: GetServerStats :one
+SELECT
+    count(*) AS registered_users,
+    (SELECT count(*) FROM scores) AS total_scores,
+    (SELECT count(DISTINCT user_id) FROM bancho_sessions WHERE last_seen_at >= @since) AS online_users
+FROM users
+WHERE (privileges & 1) = 1 AND bancho_user_id IS NULL;

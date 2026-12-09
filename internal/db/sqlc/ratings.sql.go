@@ -20,6 +20,25 @@ func (q *Queries) GetAverageRating(ctx context.Context, mapMd5 string) (float64,
 	return average, err
 }
 
+const getBeatmapsetRating = `-- name: GetBeatmapsetRating :one
+SELECT COALESCE(avg(r.rating), 0)::double precision AS avg_rating,
+       count(r.rating)::int AS rating_count
+FROM ratings r JOIN beatmaps b ON b.md5 = r.map_md5
+WHERE b.set_id = $1
+`
+
+type GetBeatmapsetRatingRow struct {
+	AvgRating   float64
+	RatingCount int32
+}
+
+func (q *Queries) GetBeatmapsetRating(ctx context.Context, setID int32) (GetBeatmapsetRatingRow, error) {
+	row := q.db.QueryRow(ctx, getBeatmapsetRating, setID)
+	var i GetBeatmapsetRatingRow
+	err := row.Scan(&i.AvgRating, &i.RatingCount)
+	return i, err
+}
+
 const hasRated = `-- name: HasRated :one
 SELECT EXISTS (SELECT 1 FROM ratings WHERE user_id = $1 AND map_md5 = $2)
 `

@@ -238,6 +238,87 @@ func (q *Queries) GetScoreRank(ctx context.Context, arg GetScoreRankParams) (int
 	return rank, err
 }
 
+const getScoreWithDetails = `-- name: GetScoreWithDetails :one
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+FROM scores
+JOIN users ON users.id = scores.user_id
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.id = $1
+`
+
+type GetScoreWithDetailsRow struct {
+	Score      Score
+	User       User
+	Beatmap    Beatmap
+	Beatmapset Beatmapset
+}
+
+func (q *Queries) GetScoreWithDetails(ctx context.Context, id int64) (GetScoreWithDetailsRow, error) {
+	row := q.db.QueryRow(ctx, getScoreWithDetails, id)
+	var i GetScoreWithDetailsRow
+	err := row.Scan(
+		&i.Score.ID,
+		&i.Score.MapMd5,
+		&i.Score.UserID,
+		&i.Score.Mode,
+		&i.Score.Score,
+		&i.Score.Pp,
+		&i.Score.Accuracy,
+		&i.Score.MaxCombo,
+		&i.Score.Mods,
+		&i.Score.N300,
+		&i.Score.N100,
+		&i.Score.N50,
+		&i.Score.Nmiss,
+		&i.Score.Nkatu,
+		&i.Score.Ngeki,
+		&i.Score.Grade,
+		&i.Score.Perfect,
+		&i.Score.Passed,
+		&i.Score.Status,
+		&i.Score.ClientFlags,
+		&i.Score.PlayedAt,
+		&i.Score.OnlineChecksum,
+		&i.User.ID,
+		&i.User.Name,
+		&i.User.SafeName,
+		&i.User.Email,
+		&i.User.PwBcrypt,
+		&i.User.Privileges,
+		&i.User.Country,
+		&i.User.SilenceEnd,
+		&i.User.CreatedAt,
+		&i.User.UpdatedAt,
+		&i.User.BanchoUserID,
+		&i.Beatmap.ID,
+		&i.Beatmap.SetID,
+		&i.Beatmap.Md5,
+		&i.Beatmap.Filename,
+		&i.Beatmap.Version,
+		&i.Beatmap.Mode,
+		&i.Beatmap.Status,
+		&i.Beatmap.Cs,
+		&i.Beatmap.Od,
+		&i.Beatmap.Ar,
+		&i.Beatmap.Hp,
+		&i.Beatmap.Stars,
+		&i.Beatmap.Bpm,
+		&i.Beatmap.LengthSec,
+		&i.Beatmap.Plays,
+		&i.Beatmap.Passes,
+		&i.Beatmap.LastUpdate,
+		&i.Beatmapset.ID,
+		&i.Beatmapset.Artist,
+		&i.Beatmapset.Title,
+		&i.Beatmapset.Creator,
+		&i.Beatmapset.Status,
+		&i.Beatmapset.HasVideo,
+		&i.Beatmapset.LastUpdate,
+	)
+	return i, err
+}
+
 const listMapLeaderboard = `-- name: ListMapLeaderboard :many
 SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.name AS user_name, users.country AS user_country
 FROM scores JOIN users ON users.id = scores.user_id
@@ -520,6 +601,319 @@ func (q *Queries) ListUserBestScores(ctx context.Context, arg ListUserBestScores
 			&i.ClientFlags,
 			&i.PlayedAt,
 			&i.OnlineChecksum,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserBestScoresWithMaps = `-- name: ListUserBestScoresWithMaps :many
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = $1
+  AND scores.mode = $2
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3)
+ORDER BY scores.pp DESC, scores.id DESC
+LIMIT $4 OFFSET $3
+`
+
+type ListUserBestScoresWithMapsParams struct {
+	UserID    int32
+	Mode      int16
+	RowOffset int32
+	MaxRows   int32
+}
+
+type ListUserBestScoresWithMapsRow struct {
+	Score      Score
+	Beatmap    Beatmap
+	Beatmapset Beatmapset
+}
+
+func (q *Queries) ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBestScoresWithMapsParams) ([]ListUserBestScoresWithMapsRow, error) {
+	rows, err := q.db.Query(ctx, listUserBestScoresWithMaps,
+		arg.UserID,
+		arg.Mode,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserBestScoresWithMapsRow{}
+	for rows.Next() {
+		var i ListUserBestScoresWithMapsRow
+		if err := rows.Scan(
+			&i.Score.ID,
+			&i.Score.MapMd5,
+			&i.Score.UserID,
+			&i.Score.Mode,
+			&i.Score.Score,
+			&i.Score.Pp,
+			&i.Score.Accuracy,
+			&i.Score.MaxCombo,
+			&i.Score.Mods,
+			&i.Score.N300,
+			&i.Score.N100,
+			&i.Score.N50,
+			&i.Score.Nmiss,
+			&i.Score.Nkatu,
+			&i.Score.Ngeki,
+			&i.Score.Grade,
+			&i.Score.Perfect,
+			&i.Score.Passed,
+			&i.Score.Status,
+			&i.Score.ClientFlags,
+			&i.Score.PlayedAt,
+			&i.Score.OnlineChecksum,
+			&i.Beatmap.ID,
+			&i.Beatmap.SetID,
+			&i.Beatmap.Md5,
+			&i.Beatmap.Filename,
+			&i.Beatmap.Version,
+			&i.Beatmap.Mode,
+			&i.Beatmap.Status,
+			&i.Beatmap.Cs,
+			&i.Beatmap.Od,
+			&i.Beatmap.Ar,
+			&i.Beatmap.Hp,
+			&i.Beatmap.Stars,
+			&i.Beatmap.Bpm,
+			&i.Beatmap.LengthSec,
+			&i.Beatmap.Plays,
+			&i.Beatmap.Passes,
+			&i.Beatmap.LastUpdate,
+			&i.Beatmapset.ID,
+			&i.Beatmapset.Artist,
+			&i.Beatmapset.Title,
+			&i.Beatmapset.Creator,
+			&i.Beatmapset.Status,
+			&i.Beatmapset.HasVideo,
+			&i.Beatmapset.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserFirstPlaceScores = `-- name: ListUserFirstPlaceScores :many
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+FROM scores
+JOIN users su ON su.id = scores.user_id
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = $1
+  AND su.bancho_user_id IS NULL
+  AND scores.mode = $2
+  AND scores.status = 2
+  AND beatmaps.status IN (2, 3, 5)
+  AND NOT EXISTS (
+    SELECT 1 FROM scores o JOIN users u ON u.id = o.user_id
+    WHERE o.map_md5 = scores.map_md5
+      AND o.mode = scores.mode
+      AND o.status = 2
+      AND o.id <> scores.id
+      AND (u.privileges & 1) = 1
+      AND u.bancho_user_id IS NULL
+      AND CASE WHEN $3::bool
+               THEN o.pp > scores.pp OR (o.pp = scores.pp AND o.id < scores.id)
+               ELSE o.score > scores.score OR (o.score = scores.score AND o.id < scores.id) END
+  )
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListUserFirstPlaceScoresParams struct {
+	UserID    int32
+	Mode      int16
+	OrderByPp bool
+	RowOffset int32
+	MaxRows   int32
+}
+
+type ListUserFirstPlaceScoresRow struct {
+	Score      Score
+	Beatmap    Beatmap
+	Beatmapset Beatmapset
+}
+
+// Best scores that no unrestricted local user beats on a leaderboard map; ties
+// go to the earlier (smaller id) score. Impersonation users are excluded.
+func (q *Queries) ListUserFirstPlaceScores(ctx context.Context, arg ListUserFirstPlaceScoresParams) ([]ListUserFirstPlaceScoresRow, error) {
+	rows, err := q.db.Query(ctx, listUserFirstPlaceScores,
+		arg.UserID,
+		arg.Mode,
+		arg.OrderByPp,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserFirstPlaceScoresRow{}
+	for rows.Next() {
+		var i ListUserFirstPlaceScoresRow
+		if err := rows.Scan(
+			&i.Score.ID,
+			&i.Score.MapMd5,
+			&i.Score.UserID,
+			&i.Score.Mode,
+			&i.Score.Score,
+			&i.Score.Pp,
+			&i.Score.Accuracy,
+			&i.Score.MaxCombo,
+			&i.Score.Mods,
+			&i.Score.N300,
+			&i.Score.N100,
+			&i.Score.N50,
+			&i.Score.Nmiss,
+			&i.Score.Nkatu,
+			&i.Score.Ngeki,
+			&i.Score.Grade,
+			&i.Score.Perfect,
+			&i.Score.Passed,
+			&i.Score.Status,
+			&i.Score.ClientFlags,
+			&i.Score.PlayedAt,
+			&i.Score.OnlineChecksum,
+			&i.Beatmap.ID,
+			&i.Beatmap.SetID,
+			&i.Beatmap.Md5,
+			&i.Beatmap.Filename,
+			&i.Beatmap.Version,
+			&i.Beatmap.Mode,
+			&i.Beatmap.Status,
+			&i.Beatmap.Cs,
+			&i.Beatmap.Od,
+			&i.Beatmap.Ar,
+			&i.Beatmap.Hp,
+			&i.Beatmap.Stars,
+			&i.Beatmap.Bpm,
+			&i.Beatmap.LengthSec,
+			&i.Beatmap.Plays,
+			&i.Beatmap.Passes,
+			&i.Beatmap.LastUpdate,
+			&i.Beatmapset.ID,
+			&i.Beatmapset.Artist,
+			&i.Beatmapset.Title,
+			&i.Beatmapset.Creator,
+			&i.Beatmapset.Status,
+			&i.Beatmapset.HasVideo,
+			&i.Beatmapset.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserRecentScores = `-- name: ListUserRecentScores :many
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+FROM scores
+JOIN beatmaps ON beatmaps.md5 = scores.map_md5
+JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
+WHERE scores.user_id = $1
+  AND scores.mode = $2
+  AND ($3::bool OR scores.passed)
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT $5 OFFSET $4
+`
+
+type ListUserRecentScoresParams struct {
+	UserID       int32
+	Mode         int16
+	IncludeFails bool
+	RowOffset    int32
+	MaxRows      int32
+}
+
+type ListUserRecentScoresRow struct {
+	Score      Score
+	Beatmap    Beatmap
+	Beatmapset Beatmapset
+}
+
+func (q *Queries) ListUserRecentScores(ctx context.Context, arg ListUserRecentScoresParams) ([]ListUserRecentScoresRow, error) {
+	rows, err := q.db.Query(ctx, listUserRecentScores,
+		arg.UserID,
+		arg.Mode,
+		arg.IncludeFails,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserRecentScoresRow{}
+	for rows.Next() {
+		var i ListUserRecentScoresRow
+		if err := rows.Scan(
+			&i.Score.ID,
+			&i.Score.MapMd5,
+			&i.Score.UserID,
+			&i.Score.Mode,
+			&i.Score.Score,
+			&i.Score.Pp,
+			&i.Score.Accuracy,
+			&i.Score.MaxCombo,
+			&i.Score.Mods,
+			&i.Score.N300,
+			&i.Score.N100,
+			&i.Score.N50,
+			&i.Score.Nmiss,
+			&i.Score.Nkatu,
+			&i.Score.Ngeki,
+			&i.Score.Grade,
+			&i.Score.Perfect,
+			&i.Score.Passed,
+			&i.Score.Status,
+			&i.Score.ClientFlags,
+			&i.Score.PlayedAt,
+			&i.Score.OnlineChecksum,
+			&i.Beatmap.ID,
+			&i.Beatmap.SetID,
+			&i.Beatmap.Md5,
+			&i.Beatmap.Filename,
+			&i.Beatmap.Version,
+			&i.Beatmap.Mode,
+			&i.Beatmap.Status,
+			&i.Beatmap.Cs,
+			&i.Beatmap.Od,
+			&i.Beatmap.Ar,
+			&i.Beatmap.Hp,
+			&i.Beatmap.Stars,
+			&i.Beatmap.Bpm,
+			&i.Beatmap.LengthSec,
+			&i.Beatmap.Plays,
+			&i.Beatmap.Passes,
+			&i.Beatmap.LastUpdate,
+			&i.Beatmapset.ID,
+			&i.Beatmapset.Artist,
+			&i.Beatmapset.Title,
+			&i.Beatmapset.Creator,
+			&i.Beatmapset.Status,
+			&i.Beatmapset.HasVideo,
+			&i.Beatmapset.LastUpdate,
 		); err != nil {
 			return nil, err
 		}

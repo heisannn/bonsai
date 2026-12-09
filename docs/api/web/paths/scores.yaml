@@ -1,0 +1,42 @@
+# /api/v2/scores/{score}
+getScore:
+  get:
+    tags: [Scores]
+    operationId: getScore
+    summary: スコアを取得する
+    description: '`beatmap`・`beatmapset`・`user` が付きます。'
+    parameters:
+      - $ref: '../components/parameters.yaml#/ScorePathParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/Score'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/scores/{score}/download
+downloadScoreReplay:
+  get:
+    tags: [Scores]
+    operationId: downloadScoreReplay
+    summary: リプレイ（.osr）をダウンロードする
+    parameters:
+      - $ref: '../components/parameters.yaml#/ScorePathParam'
+    responses:
+      '200':
+        description: リプレイファイル
+        headers:
+          Content-Disposition:
+            schema:
+              type: string
+            example: 'attachment; filename="replay-osu_129891_1048576.osr"'
+        content:
+          application/x-osu-replay:
+            schema:
+              type: string
+              format: binary
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'

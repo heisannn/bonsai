@@ -54,3 +54,9 @@ UPDATE beatmaps SET
     plays = plays + 1,
     passes = passes + CASE WHEN @passed::bool THEN 1 ELSE 0 END
 WHERE md5 = @md5;
+
+-- name: SearchBeatmapsets :many
+SELECT * FROM beatmapsets
+WHERE title ILIKE @pattern OR artist ILIKE @pattern OR creator ILIKE @pattern
+ORDER BY last_update DESC, id DESC
+LIMIT @max_rows;

@@ -1,0 +1,131 @@
+# /api/v2/me
+getCurrentUser:
+  get:
+    tags: [Users]
+    operationId: getCurrentUser
+    summary: ログイン中のユーザーを取得する
+    description: ユーザーの既定モードの統計を返します。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/VariantParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+# /api/v2/me/{mode}
+getCurrentUserByMode:
+  get:
+    tags: [Users]
+    operationId: getCurrentUserByMode
+    summary: ログイン中のユーザーを、指定したモードの統計付きで取得する
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/ModePathParam'
+      - $ref: '../components/parameters.yaml#/VariantParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+# /api/v2/users/{user}
+getUser:
+  get:
+    tags: [Users]
+    operationId: getUser
+    summary: ユーザーを取得する
+    description: ユーザーの既定モードの統計を返します。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UserPathParam'
+      - $ref: '../components/parameters.yaml#/VariantParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/users/{user}/{mode}
+getUserByMode:
+  get:
+    tags: [Users]
+    operationId: getUserByMode
+    summary: ユーザーを、指定したモードの統計付きで取得する
+    parameters:
+      - $ref: '../components/parameters.yaml#/UserPathParam'
+      - $ref: '../components/parameters.yaml#/ModePathParam'
+      - $ref: '../components/parameters.yaml#/VariantParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/users/{user}/scores/{type}
+getUserScores:
+  get:
+    tags: [Users, Scores]
+    operationId: getUserScores
+    summary: ユーザーのスコア一覧を取得する
+    description: |
+      - `best`: pp の高い順。各スコアに `weight` が付きます。
+      - `firsts`: 1 位を取っている譜面のスコア。
+      - `recent`: 直近 24 時間のスコア。`include_fails` が真のときは失敗したプレイも含みます。
+
+      各スコアには `beatmap`・`beatmapset`・`user` が付きます。
+    parameters:
+      - $ref: '../components/parameters.yaml#/UserPathParam'
+      - name: type
+        in: path
+        required: true
+        schema:
+          $ref: '../components/schemas.yaml#/ScoreType'
+      - $ref: '../components/parameters.yaml#/ModeQueryParam'
+      - $ref: '../components/parameters.yaml#/VariantParam'
+      - name: include_fails
+        in: query
+        required: false
+        description: '`recent` のとき失敗したプレイも含める'
+        schema:
+          type: boolean
+          default: false
+      - $ref: '../components/parameters.yaml#/LimitParam'
+      - $ref: '../components/parameters.yaml#/OffsetParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/schemas.yaml#/Score'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'

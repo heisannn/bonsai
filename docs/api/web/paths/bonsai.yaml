@@ -1,0 +1,105 @@
+# /api/v2/bonsai/auth/register
+registerWebAccount:
+  post:
+    tags: [Auth]
+    operationId: registerWebAccount
+    summary: Web アカウントを登録する
+    description: |
+      新しいアカウントを作成し、そのままログインした状態にします（`bonsai_session` Cookie を発行）。
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/RegisterRequest'
+    responses:
+      '201':
+        description: 登録に成功しました
+        headers:
+          Set-Cookie:
+            description: '`bonsai_session` セッション Cookie'
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '422':
+        description: 入力値の検証エラー（osu-web 互換の `form_error`）
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/RegistrationErrorResponse'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+# /api/v2/bonsai/auth/login
+loginWebAccount:
+  post:
+    tags: [Auth]
+    operationId: loginWebAccount
+    summary: ログインする
+    description: ユーザー名とパスワードで認証し、`bonsai_session` Cookie を発行します。
+    security: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/LoginRequest'
+    responses:
+      '200':
+        description: ログインに成功しました
+        headers:
+          Set-Cookie:
+            description: '`bonsai_session` セッション Cookie'
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+# /api/v2/bonsai/auth/logout
+logoutWebAccount:
+  post:
+    tags: [Auth]
+    operationId: logoutWebAccount
+    summary: ログアウトする
+    description: 現在のセッションを破棄し、`bonsai_session` Cookie を削除します。
+    security:
+      - SessionCookie: []
+    responses:
+      '204':
+        description: ログアウトしました
+        headers:
+          Set-Cookie:
+            description: '`bonsai_session` を失効させる Cookie'
+            schema:
+              type: string
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+
+# /api/v2/bonsai/status
+getServerStatus:
+  get:
+    tags: [Server]
+    operationId: getServerStatus
+    summary: サーバーの統計を取得する
+    security: []
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ServerStatus'

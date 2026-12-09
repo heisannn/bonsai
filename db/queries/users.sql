@@ -42,3 +42,10 @@ RETURNING *;
 UPDATE users SET name = $2, country = $3, bancho_user_id = $4, updated_at = now()
 WHERE id = $1
 RETURNING *;
+
+-- name: SearchUsers :many
+SELECT * FROM users
+WHERE (privileges & 1) = 1
+  AND (name ILIKE @pattern OR safe_name ILIKE @pattern)
+ORDER BY id ASC
+LIMIT @max_rows;

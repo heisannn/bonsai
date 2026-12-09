@@ -1,0 +1,84 @@
+# /api/v2/beatmapsets/{beatmapset}
+getBeatmapset:
+  get:
+    tags: [Beatmaps]
+    operationId: getBeatmapset
+    summary: 譜面セットを取得する
+    parameters:
+      - $ref: '../components/parameters.yaml#/BeatmapsetPathParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BeatmapsetExtended'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/beatmaps/{beatmap}
+getBeatmap:
+  get:
+    tags: [Beatmaps]
+    operationId: getBeatmap
+    summary: 譜面を取得する
+    parameters:
+      - $ref: '../components/parameters.yaml#/BeatmapPathParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BeatmapExtended'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/beatmaps/{beatmap}/scores
+getBeatmapScores:
+  get:
+    tags: [Beatmaps, Scores]
+    operationId: getBeatmapScores
+    summary: 譜面のリーダーボードを取得する
+    description: |
+      `type` が `country`・`friends` のときはログインが必要です（未ログインなら 401）。
+      各スコアには `user` が付きます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/BeatmapPathParam'
+      - $ref: '../components/parameters.yaml#/ModeQueryParam'
+      - $ref: '../components/parameters.yaml#/VariantParam'
+      - name: mods
+        in: query
+        required: false
+        description: 'mod の acronym で絞り込みます（例 `mods=HD&mods=HR`）。`NM` は mod なしを表します。'
+        style: form
+        explode: true
+        schema:
+          type: array
+          items:
+            type: string
+      - $ref: '../components/parameters.yaml#/CountryQueryParam'
+      - name: type
+        in: query
+        required: false
+        schema:
+          $ref: '../components/schemas.yaml#/BeatmapScoreScope'
+      - $ref: '../components/parameters.yaml#/LimitParam'
+      - $ref: '../components/parameters.yaml#/OffsetParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/BeatmapScores'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'

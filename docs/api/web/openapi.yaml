@@ -1,0 +1,195 @@
+openapi: 3.0.3
+
+info:
+  title: bonsai Web API (api.*)
+  version: 0.1.0
+  description: |
+    ブラウザ（bonsai の Web フロントエンド）が使う HTTP API の仕様です。
+
+    [osu!api v2](https://osu.ppy.sh/docs/) のサブセットに、bonsai 独自の拡張を加えたものです。
+
+    ## osu!api v2 との関係
+
+    - パスとレスポンスの形は osu!api v2 に合わせています。スコアは **2022-07-05 以降の新形式**
+      （`x-api-version: 20220705` 相当。`statistics.great` などの新しいキー名、`ended_at`、`legacy_total_score`）だけを返します。
+    - bonsai 独自のエンドポイントは `/api/v2/bonsai/*` に置きます。
+    - 既存のエンドポイントに対する bonsai 独自の追加は次のとおりです。
+      - クエリ `variant`（`vanilla` / `relax` / `autopilot`）: Relax / Autopilot のリーダーボードを選びます。省略時は `vanilla` です。
+      - `UserCompact.privileges`、`UserExtended.bonsai_impersonation`、`Score.source`
+
+    ## 認証
+
+    | 方式 | 送る場所 | 用途 |
+    |---|---|---|
+    | `SessionCookie` | Cookie `bonsai_session` | ブラウザ。`/api/v2/bonsai/auth/login` または `register` で発行 |
+    | `BearerAuth` | `Authorization: Bearer <token>` | 外部ツール |
+
+    特に断りがないエンドポイントは認証なしでも使えます。認証情報が送られていれば、それを使ってログイン中のユーザーを判定します。
+
+    ## エラー
+
+    エラーは原則として `ErrorResponse`（`{"error": "..."}`）で返します。
+    登録の検証エラーだけは osu-web 互換の `RegistrationErrorResponse` です。
+
+servers:
+  - url: https://api.{domain}
+    variables:
+      domain:
+        default: example.com
+
+security:
+  - {}
+  - SessionCookie: []
+  - BearerAuth: []
+
+tags:
+  - name: Auth
+  - name: Server
+  - name: Users
+  - name: Rankings
+  - name: Beatmaps
+  - name: Scores
+  - name: Search
+
+paths:
+  /api/v2/bonsai/auth/register:
+    $ref: './paths/bonsai.yaml#/registerWebAccount'
+  /api/v2/bonsai/auth/login:
+    $ref: './paths/bonsai.yaml#/loginWebAccount'
+  /api/v2/bonsai/auth/logout:
+    $ref: './paths/bonsai.yaml#/logoutWebAccount'
+  /api/v2/bonsai/status:
+    $ref: './paths/bonsai.yaml#/getServerStatus'
+  /api/v2/me:
+    $ref: './paths/users.yaml#/getCurrentUser'
+  /api/v2/me/{mode}:
+    $ref: './paths/users.yaml#/getCurrentUserByMode'
+  /api/v2/rankings/{mode}/{type}:
+    $ref: './paths/rankings.yaml#/getRankings'
+  /api/v2/users/{user}:
+    $ref: './paths/users.yaml#/getUser'
+  /api/v2/users/{user}/{mode}:
+    $ref: './paths/users.yaml#/getUserByMode'
+  /api/v2/users/{user}/scores/{type}:
+    $ref: './paths/users.yaml#/getUserScores'
+  /api/v2/beatmapsets/{beatmapset}:
+    $ref: './paths/beatmaps.yaml#/getBeatmapset'
+  /api/v2/beatmaps/{beatmap}:
+    $ref: './paths/beatmaps.yaml#/getBeatmap'
+  /api/v2/beatmaps/{beatmap}/scores:
+    $ref: './paths/beatmaps.yaml#/getBeatmapScores'
+  /api/v2/scores/{score}:
+    $ref: './paths/scores.yaml#/getScore'
+  /api/v2/scores/{score}/download:
+    $ref: './paths/scores.yaml#/downloadScoreReplay'
+  /api/v2/search:
+    $ref: './paths/search.yaml#/search'
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: bonsai_session
+    BearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    VariantParam:
+      $ref: './components/parameters.yaml#/VariantParam'
+    ModePathParam:
+      $ref: './components/parameters.yaml#/ModePathParam'
+    ModeQueryParam:
+      $ref: './components/parameters.yaml#/ModeQueryParam'
+    UserPathParam:
+      $ref: './components/parameters.yaml#/UserPathParam'
+    BeatmapsetPathParam:
+      $ref: './components/parameters.yaml#/BeatmapsetPathParam'
+    BeatmapPathParam:
+      $ref: './components/parameters.yaml#/BeatmapPathParam'
+    ScorePathParam:
+      $ref: './components/parameters.yaml#/ScorePathParam'
+    CountryQueryParam:
+      $ref: './components/parameters.yaml#/CountryQueryParam'
+    LimitParam:
+      $ref: './components/parameters.yaml#/LimitParam'
+    OffsetParam:
+      $ref: './components/parameters.yaml#/OffsetParam'
+  schemas:
+    Ruleset:
+      $ref: './components/schemas.yaml#/Ruleset'
+    RulesetVariant:
+      $ref: './components/schemas.yaml#/RulesetVariant'
+    RankingType:
+      $ref: './components/schemas.yaml#/RankingType'
+    ScoreType:
+      $ref: './components/schemas.yaml#/ScoreType'
+    BeatmapScoreScope:
+      $ref: './components/schemas.yaml#/BeatmapScoreScope'
+    SearchMode:
+      $ref: './components/schemas.yaml#/SearchMode'
+    ScoreSource:
+      $ref: './components/schemas.yaml#/ScoreSource'
+    ErrorResponse:
+      $ref: './components/schemas.yaml#/ErrorResponse'
+    RegistrationErrorResponse:
+      $ref: './components/schemas.yaml#/RegistrationErrorResponse'
+    RegisterRequest:
+      $ref: './components/schemas.yaml#/RegisterRequest'
+    LoginRequest:
+      $ref: './components/schemas.yaml#/LoginRequest'
+    Country:
+      $ref: './components/schemas.yaml#/Country'
+    GradeCounts:
+      $ref: './components/schemas.yaml#/GradeCounts'
+    UserStatistics:
+      $ref: './components/schemas.yaml#/UserStatistics'
+    ImpersonationInfo:
+      $ref: './components/schemas.yaml#/ImpersonationInfo'
+    UserCompact:
+      $ref: './components/schemas.yaml#/UserCompact'
+    UserExtended:
+      $ref: './components/schemas.yaml#/UserExtended'
+    UserStatisticsWithUser:
+      $ref: './components/schemas.yaml#/UserStatisticsWithUser'
+    Rankings:
+      $ref: './components/schemas.yaml#/Rankings'
+    BeatmapCovers:
+      $ref: './components/schemas.yaml#/BeatmapCovers'
+    Beatmap:
+      $ref: './components/schemas.yaml#/Beatmap'
+    BeatmapsetCompact:
+      $ref: './components/schemas.yaml#/BeatmapsetCompact'
+    BeatmapsetExtended:
+      $ref: './components/schemas.yaml#/BeatmapsetExtended'
+    BeatmapExtended:
+      $ref: './components/schemas.yaml#/BeatmapExtended'
+    Mod:
+      $ref: './components/schemas.yaml#/Mod'
+    ScoreStatistics:
+      $ref: './components/schemas.yaml#/ScoreStatistics'
+    ScoreWeight:
+      $ref: './components/schemas.yaml#/ScoreWeight'
+    Score:
+      $ref: './components/schemas.yaml#/Score'
+    BeatmapUserScore:
+      $ref: './components/schemas.yaml#/BeatmapUserScore'
+    BeatmapScores:
+      $ref: './components/schemas.yaml#/BeatmapScores'
+    UserSearchResult:
+      $ref: './components/schemas.yaml#/UserSearchResult'
+    BeatmapsetSearchResult:
+      $ref: './components/schemas.yaml#/BeatmapsetSearchResult'
+    SearchResult:
+      $ref: './components/schemas.yaml#/SearchResult'
+    ServerStatus:
+      $ref: './components/schemas.yaml#/ServerStatus'
+  responses:
+    BadRequest:
+      $ref: './components/responses.yaml#/BadRequest'
+    Unauthorized:
+      $ref: './components/responses.yaml#/Unauthorized'
+    NotFound:
+      $ref: './components/responses.yaml#/NotFound'
+    TooManyRequests:
+      $ref: './components/responses.yaml#/TooManyRequests'

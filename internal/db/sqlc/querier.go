@@ -14,6 +14,8 @@ import (
 type Querier interface {
 	AddFavourite(ctx context.Context, arg AddFavouriteParams) (int64, error)
 	AddFriend(ctx context.Context, arg AddFriendParams) error
+	CountBeatmapsetFavourites(ctx context.Context, setID int32) (int64, error)
+	CountLeaderboard(ctx context.Context, arg CountLeaderboardParams) (int64, error)
 	CountMapLeaderboard(ctx context.Context, arg CountMapLeaderboardParams) (int64, error)
 	CreateComment(ctx context.Context, arg CreateCommentParams) (Comment, error)
 	CreateDirectMessage(ctx context.Context, arg CreateDirectMessageParams) (DirectMessage, error)
@@ -23,10 +25,14 @@ type Querier interface {
 	CreateSession(ctx context.Context, arg CreateSessionParams) (BanchoSession, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	CreateUserStats(ctx context.Context, arg CreateUserStatsParams) error
+	CreateWebSession(ctx context.Context, arg CreateWebSessionParams) (WebSession, error)
 	DeleteBanchoBestScores(ctx context.Context, arg DeleteBanchoBestScoresParams) error
+	DeleteExpiredWebSessions(ctx context.Context) (int64, error)
 	DeleteSession(ctx context.Context, token uuid.UUID) error
 	DeleteSessionsByUser(ctx context.Context, userID int32) error
 	DeleteStaleSessions(ctx context.Context, before time.Time) (int64, error)
+	DeleteWebSession(ctx context.Context, tokenHash []byte) error
+	DeleteWebSessionsByUser(ctx context.Context, userID int32) error
 	DemoteBestScores(ctx context.Context, arg DemoteBestScoresParams) error
 	EmailExists(ctx context.Context, email string) (bool, error)
 	GetAverageRating(ctx context.Context, mapMd5 string) (float64, error)
@@ -36,19 +42,25 @@ type Querier interface {
 	GetBeatmapByID(ctx context.Context, id int32) (Beatmap, error)
 	GetBeatmapByMD5(ctx context.Context, md5 string) (Beatmap, error)
 	GetBeatmapset(ctx context.Context, id int32) (Beatmapset, error)
+	GetBeatmapsetRating(ctx context.Context, setID int32) (GetBeatmapsetRatingRow, error)
 	GetBestScore(ctx context.Context, arg GetBestScoreParams) (Score, error)
 	GetChannel(ctx context.Context, name string) (Channel, error)
+	// Rank among unrestricted local users of the same country by pp; 0 when the user has no pp.
+	GetCountryRank(ctx context.Context, arg GetCountryRankParams) (int32, error)
 	// Rank among unrestricted local users by pp; 0 when the user has no pp.
 	GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (int32, error)
 	GetLatestSessionByUser(ctx context.Context, userID int32) (BanchoSession, error)
 	GetScore(ctx context.Context, id int64) (Score, error)
 	// 1-based position of a score among unrestricted best scores on the same map.
 	GetScoreRank(ctx context.Context, arg GetScoreRankParams) (int32, error)
+	GetScoreWithDetails(ctx context.Context, id int64) (GetScoreWithDetailsRow, error)
+	GetServerStats(ctx context.Context, since time.Time) (GetServerStatsRow, error)
 	GetSession(ctx context.Context, token uuid.UUID) (BanchoSession, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id int32) (User, error)
 	GetUserBySafeName(ctx context.Context, safeName string) (User, error)
 	GetUserStats(ctx context.Context, arg GetUserStatsParams) (UserStat, error)
+	GetWebSession(ctx context.Context, tokenHash []byte) (GetWebSessionRow, error)
 	HasRated(ctx context.Context, arg HasRatedParams) (bool, error)
 	IncrementBeatmapPlays(ctx context.Context, arg IncrementBeatmapPlaysParams) error
 	IncrementReplayViews(ctx context.Context, arg IncrementReplayViewsParams) error
@@ -61,6 +73,7 @@ type Querier interface {
 	ListComments(ctx context.Context, arg ListCommentsParams) ([]ListCommentsRow, error)
 	ListFavouriteSetIDs(ctx context.Context, userID int32) ([]int32, error)
 	ListFriendIDs(ctx context.Context, userID int32) ([]int32, error)
+	ListLeaderboard(ctx context.Context, arg ListLeaderboardParams) ([]ListLeaderboardRow, error)
 	// Best scores on a map. Nullable filters are skipped when NULL; friends_only keeps
 	// the viewer and their friends.
 	ListMapLeaderboard(ctx context.Context, arg ListMapLeaderboardParams) ([]ListMapLeaderboardRow, error)
@@ -72,6 +85,11 @@ type Querier interface {
 	ListScoresForRecalc(ctx context.Context, arg ListScoresForRecalcParams) ([]ListScoresForRecalcRow, error)
 	ListUnreadDirectMessages(ctx context.Context, toID int32) ([]ListUnreadDirectMessagesRow, error)
 	ListUserBestScores(ctx context.Context, arg ListUserBestScoresParams) ([]Score, error)
+	ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBestScoresWithMapsParams) ([]ListUserBestScoresWithMapsRow, error)
+	// Best scores that no unrestricted local user beats on a leaderboard map; ties
+	// go to the earlier (smaller id) score. Impersonation users are excluded.
+	ListUserFirstPlaceScores(ctx context.Context, arg ListUserFirstPlaceScoresParams) ([]ListUserFirstPlaceScoresRow, error)
+	ListUserRecentScores(ctx context.Context, arg ListUserRecentScoresParams) ([]ListUserRecentScoresRow, error)
 	ListUserStats(ctx context.Context, userID int32) ([]UserStat, error)
 	ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsForRecalcParams) ([]ListUserStatsForRecalcRow, error)
 	ListUsersByIDs(ctx context.Context, ids []int32) ([]User, error)
@@ -79,7 +97,11 @@ type Querier interface {
 	MarkDirectMessagesRead(ctx context.Context, arg MarkDirectMessagesReadParams) error
 	RemoveFriend(ctx context.Context, arg RemoveFriendParams) error
 	ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error)
+	SearchBeatmapsets(ctx context.Context, arg SearchBeatmapsetsParams) ([]Beatmapset, error)
+	SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error)
 	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
+	// A NULL expires_at keeps the current expiry.
+	TouchWebSession(ctx context.Context, arg TouchWebSessionParams) error
 	UpdateBeatmapStatus(ctx context.Context, arg UpdateBeatmapStatusParams) error
 	UpdateImpersonationUser(ctx context.Context, arg UpdateImpersonationUserParams) (User, error)
 	UpdateScorePP(ctx context.Context, arg UpdateScorePPParams) error

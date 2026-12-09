@@ -1,0 +1,28 @@
+# /api/v2/search
+search:
+  get:
+    tags: [Search]
+    operationId: search
+    summary: ユーザー・譜面セットを検索する
+    parameters:
+      - name: query
+        in: query
+        required: false
+        description: 検索文字列
+        schema:
+          type: string
+      - name: mode
+        in: query
+        required: false
+        schema:
+          $ref: '../components/schemas.yaml#/SearchMode'
+      - $ref: '../components/parameters.yaml#/LimitParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/SearchResult'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'

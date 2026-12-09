@@ -217,6 +217,46 @@ func (q *Queries) ListBeatmapsBySetID(ctx context.Context, setID int32) ([]Beatm
 	return items, nil
 }
 
+const searchBeatmapsets = `-- name: SearchBeatmapsets :many
+SELECT id, artist, title, creator, status, has_video, last_update FROM beatmapsets
+WHERE title ILIKE $1 OR artist ILIKE $1 OR creator ILIKE $1
+ORDER BY last_update DESC, id DESC
+LIMIT $2
+`
+
+type SearchBeatmapsetsParams struct {
+	Pattern string
+	MaxRows int32
+}
+
+func (q *Queries) SearchBeatmapsets(ctx context.Context, arg SearchBeatmapsetsParams) ([]Beatmapset, error) {
+	rows, err := q.db.Query(ctx, searchBeatmapsets, arg.Pattern, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Beatmapset{}
+	for rows.Next() {
+		var i Beatmapset
+		if err := rows.Scan(
+			&i.ID,
+			&i.Artist,
+			&i.Title,
+			&i.Creator,
+			&i.Status,
+			&i.HasVideo,
+			&i.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateBeatmapStatus = `-- name: UpdateBeatmapStatus :exec
 UPDATE beatmaps SET status = $2 WHERE md5 = $1
 `

@@ -26,6 +26,17 @@ func (q *Queries) AddFavourite(ctx context.Context, arg AddFavouriteParams) (int
 	return result.RowsAffected(), nil
 }
 
+const countBeatmapsetFavourites = `-- name: CountBeatmapsetFavourites :one
+SELECT count(*) FROM favourites WHERE set_id = $1
+`
+
+func (q *Queries) CountBeatmapsetFavourites(ctx context.Context, setID int32) (int64, error) {
+	row := q.db.QueryRow(ctx, countBeatmapsetFavourites, setID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const listFavouriteSetIDs = `-- name: ListFavouriteSetIDs :many
 SELECT set_id FROM favourites WHERE user_id = $1 ORDER BY created_at
 `

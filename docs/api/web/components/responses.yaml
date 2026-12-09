@@ -1,0 +1,32 @@
+BadRequest:
+  description: リクエストが不正です
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: invalid parameter
+Unauthorized:
+  description: 認証されていません
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: unauthorized
+NotFound:
+  description: 対象が見つかりません
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: not found
+TooManyRequests:
+  description: レート制限を超えました
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: too many requests

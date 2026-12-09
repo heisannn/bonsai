@@ -13,6 +13,7 @@ osu! stable クライアントがサーバーと通信する HTTP API の仕様�
 | [`beatmaps/openapi.yaml`](./beatmaps/openapi.yaml) | `b.*` | 譜面サムネイル・プレビュー音声（`b.ppy.sh` へ 301 リダイレクト） |
 | [`avatars/openapi.yaml`](./avatars/openapi.yaml) | `a.*` | アバター画像 |
 | [`assets/openapi.yaml`](./assets/openapi.yaml) | `assets.*` | メダル画像などの静的アセット |
+| [`web/openapi.yaml`](./web/openapi.yaml) | `api.*` | Web フロントエンド向け JSON API（osu!api v2 サブセット + `/api/v2/bonsai/*` 拡張） |
 
 `bancho/` と `osu/` はパスとコンポーネントを `paths/*.yaml`・`components/*.yaml` に分割し、`openapi.yaml` から `$ref` で参照しています。各エンドポイントの詳細は仕様ファイルを参照してください。
 

@@ -7,7 +7,29 @@ package sqlc
 
 import (
 	"context"
+	"time"
 )
+
+const countLeaderboard = `-- name: CountLeaderboard :one
+SELECT count(*)
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = $1
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND ($2::text IS NULL OR users.country = $2::text)
+`
+
+type CountLeaderboardParams struct {
+	Mode    int16
+	Country *string
+}
+
+func (q *Queries) CountLeaderboard(ctx context.Context, arg CountLeaderboardParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLeaderboard, arg.Mode, arg.Country)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const createUserStats = `-- name: CreateUserStats :exec
 INSERT INTO user_stats (user_id, mode)
@@ -23,6 +45,29 @@ type CreateUserStatsParams struct {
 func (q *Queries) CreateUserStats(ctx context.Context, arg CreateUserStatsParams) error {
 	_, err := q.db.Exec(ctx, createUserStats, arg.UserID, arg.Modes)
 	return err
+}
+
+const getCountryRank = `-- name: GetCountryRank :one
+SELECT CASE WHEN s.pp = 0 THEN 0 ELSE (
+    SELECT count(*) + 1 FROM user_stats o JOIN users u ON u.id = o.user_id
+    WHERE o.mode = s.mode AND o.pp > s.pp AND (u.privileges & 1) = 1 AND u.bancho_user_id IS NULL
+      AND u.country = su.country
+) END::int AS rank
+FROM user_stats s JOIN users su ON su.id = s.user_id
+WHERE s.user_id = $1 AND s.mode = $2
+`
+
+type GetCountryRankParams struct {
+	UserID int32
+	Mode   int16
+}
+
+// Rank among unrestricted local users of the same country by pp; 0 when the user has no pp.
+func (q *Queries) GetCountryRank(ctx context.Context, arg GetCountryRankParams) (int32, error) {
+	row := q.db.QueryRow(ctx, getCountryRank, arg.UserID, arg.Mode)
+	var rank int32
+	err := row.Scan(&rank)
+	return rank, err
 }
 
 const getGlobalRank = `-- name: GetGlobalRank :one
@@ -44,6 +89,28 @@ func (q *Queries) GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (i
 	var rank int32
 	err := row.Scan(&rank)
 	return rank, err
+}
+
+const getServerStats = `-- name: GetServerStats :one
+SELECT
+    count(*) AS registered_users,
+    (SELECT count(*) FROM scores) AS total_scores,
+    (SELECT count(DISTINCT user_id) FROM bancho_sessions WHERE last_seen_at >= $1) AS online_users
+FROM users
+WHERE (privileges & 1) = 1 AND bancho_user_id IS NULL
+`
+
+type GetServerStatsRow struct {
+	RegisteredUsers int64
+	TotalScores     int64
+	OnlineUsers     int64
+}
+
+func (q *Queries) GetServerStats(ctx context.Context, since time.Time) (GetServerStatsRow, error) {
+	row := q.db.QueryRow(ctx, getServerStats, since)
+	var i GetServerStatsRow
+	err := row.Scan(&i.RegisteredUsers, &i.TotalScores, &i.OnlineUsers)
+	return i, err
 }
 
 const getUserStats = `-- name: GetUserStats :one
@@ -92,6 +159,87 @@ type IncrementReplayViewsParams struct {
 func (q *Queries) IncrementReplayViews(ctx context.Context, arg IncrementReplayViewsParams) error {
 	_, err := q.db.Exec(ctx, incrementReplayViews, arg.UserID, arg.Mode)
 	return err
+}
+
+const listLeaderboard = `-- name: ListLeaderboard :many
+SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+FROM user_stats JOIN users ON users.id = user_stats.user_id
+WHERE user_stats.mode = $1
+  AND (users.privileges & 1) = 1
+  AND users.bancho_user_id IS NULL
+  AND ($2::text IS NULL OR users.country = $2::text)
+ORDER BY CASE WHEN $3::bool THEN user_stats.ranked_score::double precision
+              ELSE user_stats.pp::double precision END DESC,
+         user_stats.user_id ASC
+LIMIT $5 OFFSET $4
+`
+
+type ListLeaderboardParams struct {
+	Mode         int16
+	Country      *string
+	OrderByScore bool
+	RowOffset    int32
+	MaxRows      int32
+}
+
+type ListLeaderboardRow struct {
+	UserStat UserStat
+	User     User
+}
+
+func (q *Queries) ListLeaderboard(ctx context.Context, arg ListLeaderboardParams) ([]ListLeaderboardRow, error) {
+	rows, err := q.db.Query(ctx, listLeaderboard,
+		arg.Mode,
+		arg.Country,
+		arg.OrderByScore,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLeaderboardRow{}
+	for rows.Next() {
+		var i ListLeaderboardRow
+		if err := rows.Scan(
+			&i.UserStat.UserID,
+			&i.UserStat.Mode,
+			&i.UserStat.TotalScore,
+			&i.UserStat.RankedScore,
+			&i.UserStat.Pp,
+			&i.UserStat.Plays,
+			&i.UserStat.Playtime,
+			&i.UserStat.Accuracy,
+			&i.UserStat.MaxCombo,
+			&i.UserStat.TotalHits,
+			&i.UserStat.ReplayViews,
+			&i.UserStat.XhCount,
+			&i.UserStat.XCount,
+			&i.UserStat.ShCount,
+			&i.UserStat.SCount,
+			&i.UserStat.ACount,
+			&i.UserStat.BanchoRank,
+			&i.User.ID,
+			&i.User.Name,
+			&i.User.SafeName,
+			&i.User.Email,
+			&i.User.PwBcrypt,
+			&i.User.Privileges,
+			&i.User.Country,
+			&i.User.SilenceEnd,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BanchoUserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listUserStats = `-- name: ListUserStats :many

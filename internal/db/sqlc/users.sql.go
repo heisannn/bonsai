@@ -210,6 +210,51 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, erro
 	return items, nil
 }
 
+const searchUsers = `-- name: SearchUsers :many
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users
+WHERE (privileges & 1) = 1
+  AND (name ILIKE $1 OR safe_name ILIKE $1)
+ORDER BY id ASC
+LIMIT $2
+`
+
+type SearchUsersParams struct {
+	Pattern string
+	MaxRows int32
+}
+
+func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, searchUsers, arg.Pattern, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.SafeName,
+			&i.Email,
+			&i.PwBcrypt,
+			&i.Privileges,
+			&i.Country,
+			&i.SilenceEnd,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.BanchoUserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateImpersonationUser = `-- name: UpdateImpersonationUser :one
 UPDATE users SET name = $2, country = $3, bancho_user_id = $4, updated_at = now()
 WHERE id = $1

@@ -1,0 +1,79 @@
+VariantParam:
+  name: variant
+  in: query
+  required: false
+  description: bonsai 拡張。Relax / Autopilot のリーダーボードを選びます。
+  schema:
+    $ref: './schemas.yaml#/RulesetVariant'
+ModePathParam:
+  name: mode
+  in: path
+  required: true
+  schema:
+    $ref: './schemas.yaml#/Ruleset'
+ModeQueryParam:
+  name: mode
+  in: query
+  required: false
+  description: 省略時はユーザーの既定モード、または譜面のモード
+  schema:
+    $ref: './schemas.yaml#/Ruleset'
+UserPathParam:
+  name: user
+  in: path
+  required: true
+  description: ユーザー ID、または `@` を前に付けたユーザー名（例 `@cookiezi`）
+  schema:
+    type: string
+  example: '3'
+BeatmapsetPathParam:
+  name: beatmapset
+  in: path
+  required: true
+  schema:
+    type: integer
+    format: int32
+  example: 39804
+BeatmapPathParam:
+  name: beatmap
+  in: path
+  required: true
+  schema:
+    type: integer
+    format: int32
+  example: 129891
+ScorePathParam:
+  name: score
+  in: path
+  required: true
+  schema:
+    type: integer
+    format: int64
+  example: 1048576
+CountryQueryParam:
+  name: country
+  in: query
+  required: false
+  description: ISO 3166-1 alpha-2 の国コード
+  schema:
+    type: string
+  example: JP
+LimitParam:
+  name: limit
+  in: query
+  required: false
+  schema:
+    type: integer
+    format: int32
+    minimum: 1
+    maximum: 100
+    default: 50
+OffsetParam:
+  name: offset
+  in: query
+  required: false
+  schema:
+    type: integer
+    format: int32
+    minimum: 0
+    default: 0

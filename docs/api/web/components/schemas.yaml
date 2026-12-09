@@ -1,0 +1,630 @@
+# ---- Enums ----
+Ruleset:
+  type: string
+  description: ゲームモード（osu!api v2 の Ruleset）
+  enum: [osu, taiko, fruits, mania]
+  example: osu
+RulesetVariant:
+  type: string
+  description: |
+    bonsai 拡張。同じ Ruleset のうち、どのリーダーボードを使うか。
+
+    | 値 | 意味 |
+    |---|---|
+    | `vanilla` | 通常 |
+    | `relax` | Relax（osu / taiko / fruits） |
+    | `autopilot` | Autopilot（osu のみ） |
+  enum: [vanilla, relax, autopilot]
+  default: vanilla
+  example: vanilla
+RankingType:
+  type: string
+  description: ランキングの種類
+  enum: [performance, score]
+  example: performance
+ScoreType:
+  type: string
+  description: ユーザーのスコア一覧の種類
+  enum: [best, firsts, recent]
+  example: best
+BeatmapScoreScope:
+  type: string
+  description: 譜面リーダーボードの範囲
+  enum: [global, country, friends]
+  default: global
+  example: global
+SearchMode:
+  type: string
+  description: 検索対象
+  enum: [all, user, beatmapset]
+  default: all
+  example: all
+ScoreSource:
+  type: string
+  description: bonsai 拡張。スコアの出どころ（bonsai に送信されたもの / Bancho から同期したもの）
+  enum: [local, bancho]
+  example: local
+
+# ---- Errors ----
+ErrorResponse:
+  type: object
+  required: [error]
+  properties:
+    error:
+      type: string
+      example: not found
+RegistrationErrorResponse:
+  type: object
+  description: 登録フォームの検証エラー（osu-web 互換）
+  required: [form_error]
+  properties:
+    form_error:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          properties:
+            username:
+              type: array
+              items:
+                type: string
+            user_email:
+              type: array
+              items:
+                type: string
+            password:
+              type: array
+              items:
+                type: string
+
+# ---- Auth (bonsai extension) ----
+RegisterRequest:
+  type: object
+  required: [username, user_email, password]
+  properties:
+    username:
+      type: string
+      example: cookiezi
+    user_email:
+      type: string
+      format: email
+      example: player@example.com
+    password:
+      type: string
+      format: password
+LoginRequest:
+  type: object
+  required: [username, password]
+  properties:
+    username:
+      type: string
+      description: ユーザー名（大文字・小文字と空白 / `_` を区別しません）
+      example: cookiezi
+    password:
+      type: string
+      format: password
+
+# ---- Users ----
+Country:
+  type: object
+  required: [code, name]
+  properties:
+    code:
+      type: string
+      description: ISO 3166-1 alpha-2
+      example: JP
+    name:
+      type: string
+      example: Japan
+GradeCounts:
+  type: object
+  required: [ssh, ss, sh, s, a]
+  properties:
+    ssh:
+      type: integer
+      format: int32
+    ss:
+      type: integer
+      format: int32
+    sh:
+      type: integer
+      format: int32
+    s:
+      type: integer
+      format: int32
+    a:
+      type: integer
+      format: int32
+UserStatistics:
+  type: object
+  required:
+    - pp
+    - global_rank
+    - country_rank
+    - hit_accuracy
+    - play_count
+    - play_time
+    - total_score
+    - ranked_score
+    - maximum_combo
+    - total_hits
+    - replays_watched_by_others
+    - grade_counts
+  properties:
+    pp:
+      type: number
+      format: double
+    global_rank:
+      type: integer
+      format: int32
+      nullable: true
+    country_rank:
+      type: integer
+      format: int32
+      nullable: true
+    hit_accuracy:
+      type: number
+      format: double
+      description: 精度（0〜100）
+    play_count:
+      type: integer
+      format: int32
+    play_time:
+      type: integer
+      format: int32
+      description: 累計プレイ時間（秒）
+    total_score:
+      type: integer
+      format: int64
+    ranked_score:
+      type: integer
+      format: int64
+    maximum_combo:
+      type: integer
+      format: int32
+    total_hits:
+      type: integer
+      format: int32
+    replays_watched_by_others:
+      type: integer
+      format: int32
+    grade_counts:
+      $ref: '#/GradeCounts'
+ImpersonationInfo:
+  type: object
+  description: bonsai 拡張。Bancho（公式サーバー）のアカウントと紐づいている場合の情報
+  required: [bancho_user_id, bancho_rank, synced_at]
+  properties:
+    bancho_user_id:
+      type: integer
+      format: int32
+    bancho_rank:
+      type: integer
+      format: int32
+      nullable: true
+    synced_at:
+      type: string
+      format: date-time
+      nullable: true
+UserCompact:
+  type: object
+  required:
+    - id
+    - username
+    - country_code
+    - avatar_url
+    - is_online
+    - is_restricted
+    - is_supporter
+    - privileges
+  properties:
+    id:
+      type: integer
+      format: int32
+      example: 3
+    username:
+      type: string
+      example: cookiezi
+    country_code:
+      type: string
+      example: JP
+    avatar_url:
+      type: string
+      example: https://a.example.com/3
+    is_online:
+      type: boolean
+    is_restricted:
+      type: boolean
+    is_supporter:
+      type: boolean
+    privileges:
+      type: integer
+      format: int32
+      description: bonsai 拡張。権限ビットフラグ
+UserExtended:
+  allOf:
+    - $ref: '#/UserCompact'
+    - type: object
+      required: [join_date, country, statistics]
+      properties:
+        join_date:
+          type: string
+          format: date-time
+        country:
+          $ref: '#/Country'
+        statistics:
+          $ref: '#/UserStatistics'
+        bonsai_impersonation:
+          $ref: '#/ImpersonationInfo'
+UserStatisticsWithUser:
+  allOf:
+    - $ref: '#/UserStatistics'
+    - type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/UserCompact'
+Rankings:
+  type: object
+  required: [ranking, total]
+  properties:
+    ranking:
+      type: array
+      items:
+        $ref: '#/UserStatisticsWithUser'
+    total:
+      type: integer
+      format: int32
+      description: ランキング対象の総人数
+
+# ---- Beatmaps ----
+BeatmapCovers:
+  type: object
+  required: [cover, card, list, slimcover]
+  properties:
+    cover:
+      type: string
+    card:
+      type: string
+    list:
+      type: string
+    slimcover:
+      type: string
+Beatmap:
+  type: object
+  required:
+    - id
+    - beatmapset_id
+    - checksum
+    - version
+    - mode
+    - mode_int
+    - status
+    - difficulty_rating
+    - cs
+    - accuracy
+    - ar
+    - drain
+    - bpm
+    - total_length
+    - playcount
+    - passcount
+    - last_updated
+  properties:
+    id:
+      type: integer
+      format: int32
+      example: 129891
+    beatmapset_id:
+      type: integer
+      format: int32
+      example: 39804
+    checksum:
+      type: string
+      description: .osu ファイルの MD5
+      example: a5b99395a42bd55bc5eb1d2411cbdf8b
+    version:
+      type: string
+      description: 難易度名
+      example: FOUR DIMENSIONS
+    mode:
+      $ref: '#/Ruleset'
+    mode_int:
+      type: integer
+      format: int32
+      description: Ruleset の整数値（0〜3）
+    status:
+      type: integer
+      format: int32
+      description: ランクステータス（osu!api v2 の整数表現。-2=graveyard, -1=wip, 0=pending, 1=ranked, 2=approved, 3=qualified, 4=loved）
+    difficulty_rating:
+      type: number
+      format: float
+    cs:
+      type: number
+      format: float
+    accuracy:
+      type: number
+      format: float
+      description: OD
+    ar:
+      type: number
+      format: float
+    drain:
+      type: number
+      format: float
+      description: HP
+    bpm:
+      type: number
+      format: float
+    total_length:
+      type: integer
+      format: int32
+      description: 長さ（秒）
+    playcount:
+      type: integer
+      format: int32
+    passcount:
+      type: integer
+      format: int32
+    last_updated:
+      type: string
+      format: date-time
+BeatmapsetCompact:
+  type: object
+  required:
+    - id
+    - artist
+    - title
+    - creator
+    - status
+    - has_video
+    - last_updated
+    - covers
+    - preview_url
+  properties:
+    id:
+      type: integer
+      format: int32
+      example: 39804
+    artist:
+      type: string
+    title:
+      type: string
+    creator:
+      type: string
+    status:
+      type: integer
+      format: int32
+      description: ランクステータス（Beatmap.status と同じ）
+    has_video:
+      type: boolean
+    last_updated:
+      type: string
+      format: date-time
+    covers:
+      $ref: '#/BeatmapCovers'
+    preview_url:
+      type: string
+BeatmapsetExtended:
+  allOf:
+    - $ref: '#/BeatmapsetCompact'
+    - type: object
+      required: [favourite_count, rating, beatmaps]
+      properties:
+        favourite_count:
+          type: integer
+          format: int32
+        rating:
+          type: number
+          format: double
+          nullable: true
+        beatmaps:
+          type: array
+          items:
+            $ref: '#/Beatmap'
+BeatmapExtended:
+  allOf:
+    - $ref: '#/Beatmap'
+    - type: object
+      required: [beatmapset]
+      properties:
+        beatmapset:
+          $ref: '#/BeatmapsetCompact'
+
+# ---- Scores ----
+Mod:
+  type: object
+  required: [acronym]
+  properties:
+    acronym:
+      type: string
+      example: HD
+    settings:
+      type: object
+      additionalProperties: true
+ScoreStatistics:
+  type: object
+  description: 判定ごとの数（osu!api v2 の新スコア形式）
+  required: [great, ok, meh, miss]
+  properties:
+    great:
+      type: integer
+      format: int32
+    ok:
+      type: integer
+      format: int32
+    meh:
+      type: integer
+      format: int32
+    miss:
+      type: integer
+      format: int32
+    good:
+      type: integer
+      format: int32
+    perfect:
+      type: integer
+      format: int32
+ScoreWeight:
+  type: object
+  required: [percentage, pp]
+  properties:
+    percentage:
+      type: number
+      format: double
+    pp:
+      type: number
+      format: double
+Score:
+  type: object
+  description: スコア（osu!api v2 の 2022-07-05 以降の形式）
+  required:
+    - id
+    - user_id
+    - beatmap_id
+    - ruleset_id
+    - rank
+    - accuracy
+    - max_combo
+    - total_score
+    - legacy_total_score
+    - pp
+    - passed
+    - is_perfect_combo
+    - has_replay
+    - ended_at
+    - mods
+    - statistics
+  properties:
+    id:
+      type: integer
+      format: int64
+    user_id:
+      type: integer
+      format: int32
+    beatmap_id:
+      type: integer
+      format: int32
+    ruleset_id:
+      type: integer
+      format: int32
+    rank:
+      type: string
+      description: グレード（XH / X / SH / S / A / B / C / D / F）
+      example: XH
+    accuracy:
+      type: number
+      format: double
+      description: 精度（0〜1）
+    max_combo:
+      type: integer
+      format: int32
+    total_score:
+      type: integer
+      format: int64
+    legacy_total_score:
+      type: integer
+      format: int64
+    pp:
+      type: number
+      format: double
+      nullable: true
+    passed:
+      type: boolean
+    is_perfect_combo:
+      type: boolean
+    has_replay:
+      type: boolean
+    ended_at:
+      type: string
+      format: date-time
+    mods:
+      type: array
+      items:
+        $ref: '#/Mod'
+    statistics:
+      $ref: '#/ScoreStatistics'
+    weight:
+      $ref: '#/ScoreWeight'
+    beatmap:
+      $ref: '#/Beatmap'
+    beatmapset:
+      $ref: '#/BeatmapsetCompact'
+    user:
+      $ref: '#/UserCompact'
+    source:
+      $ref: '#/ScoreSource'
+BeatmapUserScore:
+  type: object
+  required: [position, score]
+  properties:
+    position:
+      type: integer
+      format: int32
+    score:
+      $ref: '#/Score'
+BeatmapScores:
+  type: object
+  required: [scores]
+  properties:
+    scores:
+      type: array
+      items:
+        $ref: '#/Score'
+    user_score:
+      allOf:
+        - $ref: '#/BeatmapUserScore'
+      nullable: true
+      description: ログイン中ユーザー自身のベストスコア（未ログイン・未プレイなら null）
+
+# ---- Search ----
+UserSearchResult:
+  type: object
+  required: [data, total]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/UserCompact'
+    total:
+      type: integer
+      format: int32
+BeatmapsetSearchResult:
+  type: object
+  required: [data, total]
+  properties:
+    data:
+      type: array
+      items:
+        $ref: '#/BeatmapsetExtended'
+    total:
+      type: integer
+      format: int32
+SearchResult:
+  type: object
+  description: '`mode` で選ばれなかった種類のキーは含まれません。'
+  properties:
+    user:
+      $ref: '#/UserSearchResult'
+    beatmapset:
+      $ref: '#/BeatmapsetSearchResult'
+
+# ---- Server ----
+ServerStatus:
+  type: object
+  required: [online_users, registered_users, total_scores, active_matches]
+  properties:
+    online_users:
+      type: integer
+      format: int32
+    registered_users:
+      type: integer
+      format: int32
+    total_scores:
+      type: integer
+      format: int64
+    active_matches:
+      type: integer
+      format: int32
