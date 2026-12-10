@@ -15,6 +15,18 @@ local linters = new Mapping<String, Step> {
         check = "CGO_ENABLED=0 go tool golangci-lint run --fix=false ./..."
         fix = "CGO_ENABLED=0 go tool golangci-lint run --fix ./..."
     }
+    ["web-oxlint"] {
+        dir = "web"
+        glob = List("src/**/*.{ts,tsx,js,jsx,mjs,cjs}", "oxlint.config.ts", "package.json")
+        exclude = List("**/*.gen.*")
+        check = "pnpm exec oxlint src"
+        fix = "pnpm exec oxlint --fix src"
+    }
+    ["web-tsc"] {
+        dir = "web"
+        glob = List("**/*.{ts,tsx,mts,cts}", "tsconfig.json", "package.json", "pnpm-lock.yaml")
+        check = "pnpm exec tsc --noEmit"
+    }
 }
 
 hooks {
@@ -29,6 +41,11 @@ hooks {
                 glob = List("**/*.go", "go.mod", "go.sum")
                 workspace_indicator = "go.mod"
                 check = "go test -race ./..."
+            }
+            ["web-test"] {
+                dir = "web"
+                glob = List("src/**/*", "package.json", "pnpm-lock.yaml", "tsconfig.json", "vite.config.ts", "vitest-setup.ts")
+                check = "pnpm exec vitest run"
             }
         }
     }
