@@ -1,4 +1,4 @@
-import type { Mod, Ruleset, RulesetVariant } from './types';
+import type { Mod, Ruleset, RulesetVariant } from './client.gen';
 
 const integer = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const twoDecimals = new Intl.NumberFormat('en-US', {

@@ -14,12 +14,18 @@ import {
 } from 'solid-js';
 import {
   addFriend,
-  getUser,
+  getUserByMode,
   getUserFavouriteBeatmapsets,
   getUserScores,
   listFriends,
   removeFriend,
-} from '../../api/client';
+  type Ruleset,
+  type RulesetVariant,
+  type Score,
+  type ScoreType,
+  type UserExtended,
+  type UserRelation,
+} from '../../api/client.gen';
 import {
   beatmapStatusLabel,
   formatAccuracy,
@@ -30,14 +36,6 @@ import {
   formatRank,
   formatScore,
 } from '../../api/format';
-import type {
-  Ruleset,
-  RulesetVariant,
-  Score,
-  ScoreType,
-  UserExtended,
-  UserRelation,
-} from '../../api/types';
 import { AuthContext } from '../../auth';
 import { LoadError, NotFound } from '../../components/LoadError';
 import {
@@ -120,7 +118,7 @@ function ScoreList(props: {
   onPage: (page: number) => void;
 }) {
   const scores = createMemo(() =>
-    getUserScores(props.userId, props.type, {
+    getUserScores(String(props.userId), props.type, {
       mode: props.mode,
       variant: props.variant,
       include_fails: props.type === 'recent' ? props.includeFails : undefined,
@@ -216,7 +214,7 @@ function FavouriteList(props: {
   onPage: (page: number) => void;
 }) {
   const sets = createMemo(() =>
-    getUserFavouriteBeatmapsets(props.userId, {
+    getUserFavouriteBeatmapsets(String(props.userId), {
       limit: FAVOURITES_PER_PAGE,
       offset: (props.page - 1) * FAVOURITES_PER_PAGE,
     }),
@@ -425,7 +423,7 @@ function FriendButton(props: { targetId: number }) {
         await removeFriend(targetId);
         setRelations((list) => list.filter((item) => item.target_id !== targetId));
       } else {
-        const added = await addFriend(targetId);
+        const added = await addFriend({ target_id: targetId });
         setRelations((list) => upsertRelation(list, added));
       }
     } catch (error) {
@@ -563,7 +561,7 @@ function StatisticsPanel(props: { user: UserExtended }) {
 function Profile(props: { id: string; mode: Ruleset; variant: RulesetVariant }) {
   const auth = useContext(AuthContext);
   const user = createMemo(() =>
-    getUser(props.id, { mode: props.mode, variant: props.variant }),
+    getUserByMode(props.id, props.mode, { variant: props.variant }),
   );
   const isSelf = () => auth.user()?.id === user().id;
   const firstsEmpty = () =>

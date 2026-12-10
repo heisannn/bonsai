@@ -1,5 +1,5 @@
 import { rulesetLabel, variantLabel } from '../api/format';
-import type { Ruleset, RulesetVariant } from '../api/types';
+import type { Ruleset, RulesetVariant } from '../api/client.gen';
 import { Choice } from './Choice';
 
 export const RULESETS: readonly Ruleset[] = ['osu', 'taiko', 'fruits', 'mania'];

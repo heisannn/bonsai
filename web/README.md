@@ -89,6 +89,10 @@ Serves the production build locally.
 
 Runs the test suite.
 
+### `pnpm generate`
+
+Regenerates `src/api/client.gen.ts` from `../docs/api/web` with [Orval](https://orval.dev). Needs `redocly` on `PATH` (`mise install`). `make generate` at the repository root runs it too.
+
 ## The `ssr` flip
 
 Streaming SSR is one boolean: add `ssr: true` next to `start: true` in `vite.config.ts`. `src/App.tsx`, `src/Document.tsx`, and the routes carry over unchanged: `<HydrationScript />` is already in place in the Document (in client mode it is stripped from the static shell). The build then emits a request handler to `dist/server`; to run it on Node, use `start: { nodeServer: true }` so the build also emits a ready-to-run `dist/server/node.js` (`fullstack`'s README covers deployment).

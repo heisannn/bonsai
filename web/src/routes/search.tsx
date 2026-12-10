@@ -2,9 +2,12 @@ import { Title } from '@solidjs/meta';
 import { useSearchParams } from '@solidjs/router';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs';
 import { createMemo, Errored, For, Loading, Show } from 'solid-js';
-import { search } from '../api/client';
+import {
+  type BeatmapsetExtended,
+  search,
+  type UserCompact,
+} from '../api/client.gen';
 import { beatmapStatusLabel } from '../api/format';
-import type { BeatmapsetExtended, UserCompact } from '../api/types';
 import { LoadError } from '../components/LoadError';
 
 function PlayerList(props: { users: readonly UserCompact[] }) {

@@ -9,8 +9,8 @@ import {
 } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { createSignal, Show, useContext } from 'solid-js';
-import { ApiError, register } from '../api/client';
-import type { RegistrationFieldErrors } from '../api/types';
+import { registerWebAccount } from '../api/client.gen';
+import { ApiError, type RegistrationFieldErrors } from '../api/http';
 import { AuthContext } from '../auth';
 
 type FieldName = keyof RegistrationFieldErrors;
@@ -50,7 +50,7 @@ export default function Register() {
     setError(null);
     setFieldErrors({});
     try {
-      const user = await register({
+      const user = await registerWebAccount({
         username: String(data.get('username') ?? ''),
         user_email: String(data.get('user_email') ?? ''),
         password: String(data.get('password') ?? ''),

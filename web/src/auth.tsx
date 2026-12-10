@@ -1,6 +1,10 @@
 import { createContext, createSignal, type ParentProps } from 'solid-js';
-import { ApiError, getMe, logout as apiLogout } from './api/client';
-import type { UserExtended } from './api/types';
+import {
+  getCurrentUser,
+  logoutWebAccount,
+  type UserExtended,
+} from './api/client.gen';
+import { ApiError } from './api/http';
 
 export interface Auth {
   user: () => UserExtended | null;
@@ -12,7 +16,7 @@ export const AuthContext = createContext<Auth>();
 
 export async function loadCurrentUser(): Promise<UserExtended | null> {
   try {
-    return await getMe();
+    return await getCurrentUser();
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 401)) {
       console.error('Could not load the current user', error);
@@ -31,7 +35,7 @@ export function AuthProvider(props: ParentProps) {
     setUser: (next) => setUser(() => next),
     logout: async () => {
       try {
-        await apiLogout();
+        await logoutWebAccount();
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 401)) throw error;
       }

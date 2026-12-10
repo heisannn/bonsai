@@ -1,6 +1,6 @@
 import { Title } from '@solidjs/meta';
 import { createMemo, createSignal, Errored, Loading, onSettled } from 'solid-js';
-import { getServerStatus } from '../api/client';
+import { getServerStatus } from '../api/client.gen';
 import { formatScore } from '../api/format';
 
 function ServerStats() {

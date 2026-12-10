@@ -68,8 +68,9 @@ client-status: ## Show current osu-stable.app server target
 		echo "osu-stable.app -> devserver (Program Flags: $$flags)"; \
 	fi
 
-generate: ## Regenerate OpenAPI and sqlc code
+generate: ## Regenerate OpenAPI (Go and web) and sqlc code
 	go generate ./...
+	pnpm --dir web generate
 
 lint: ## Run golangci-lint
 	CGO_ENABLED=0 go tool golangci-lint run ./...

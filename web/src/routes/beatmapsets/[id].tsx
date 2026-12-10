@@ -20,13 +20,20 @@ import {
   useContext,
 } from 'solid-js';
 import {
-  beatmapsetDownloadUrl,
+  type Beatmap,
+  type BeatmapScoreScope,
+  type BeatmapsetExtended,
+  type CommentBundle,
   createComment,
   getBeatmapScores,
   getBeatmapset,
   listComments,
+  type RulesetVariant,
+  type Score,
   toggleBeatmapsetFavourite,
-} from '../../api/client';
+  type UserCompact,
+} from '../../api/client.gen';
+import { beatmapsetDownloadUrl } from '../../api/http';
 import {
   beatmapStatusLabel,
   formatAccuracy,
@@ -37,15 +44,6 @@ import {
   formatScore,
   formatStars,
 } from '../../api/format';
-import type {
-  Beatmap,
-  BeatmapScoreScope,
-  BeatmapsetExtended,
-  CommentBundle,
-  RulesetVariant,
-  Score,
-  UserCompact,
-} from '../../api/types';
 import { AuthContext } from '../../auth';
 import { Choice } from '../../components/Choice';
 import { LoadError, NotFound, parseId } from '../../components/LoadError';
@@ -111,10 +109,9 @@ function FavouriteButton(props: { set: BeatmapsetExtended }) {
     setNotice(null);
     setPending(true);
     try {
-      const next = await toggleBeatmapsetFavourite(
-        props.set.id,
-        pressed ? 'favourite' : 'unfavourite',
-      );
+      const next = await toggleBeatmapsetFavourite(props.set.id, {
+        action: pressed ? 'favourite' : 'unfavourite',
+      });
       setStatus(next);
     } catch (error) {
       setNotice({
@@ -262,7 +259,7 @@ function ScoreTable(props: {
   beatmap: Beatmap;
   variant: RulesetVariant;
   scope: BeatmapScoreScope;
-  mods: readonly string[];
+  mods: string[];
   loggedIn: boolean;
 }) {
   const result = createMemo(() => {

@@ -7,7 +7,7 @@ import {
 } from '@solidjs/testing-library';
 import { flush } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { UserExtended } from './api/types';
+import type { UserExtended } from './api/client.gen';
 import App from './App';
 
 const cookiezi: UserExtended = {

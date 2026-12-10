@@ -4,7 +4,8 @@ import { Button } from '@ui-sdk/solid/button';
 import { Field, FieldLabel } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { createSignal, Show, useContext } from 'solid-js';
-import { ApiError, login } from '../api/client';
+import { loginWebAccount } from '../api/client.gen';
+import { ApiError } from '../api/http';
 import { AuthContext } from '../auth';
 
 function safeRedirect(next: string | undefined): string {
@@ -44,7 +45,7 @@ export default function Login() {
     setPending(true);
     setError(null);
     try {
-      const user = await login({
+      const user = await loginWebAccount({
         username: String(data.get('username') ?? ''),
         password: String(data.get('password') ?? ''),
       });

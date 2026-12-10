@@ -7,7 +7,7 @@ import type {
   Score,
   UserCompact,
   UserExtended,
-} from '../api/types';
+} from '../api/client.gen';
 import App from '../App';
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response;

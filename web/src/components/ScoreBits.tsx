@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js';
-import type { Mod, ScoreSource } from '../api/types';
+import type { Mod, ScoreSource } from '../api/client.gen';
 
 const GRADE_LABELS: Record<string, string> = {
   XH: 'SS',

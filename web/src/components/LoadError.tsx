@@ -1,5 +1,5 @@
 import { Show } from 'solid-js';
-import { ApiError } from '../api/client';
+import { ApiError } from '../api/http';
 
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;

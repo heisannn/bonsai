@@ -3,7 +3,13 @@ import { useSearchParams } from '@solidjs/router';
 import { Field, FieldLabel } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { createMemo, createSignal, Errored, For, Loading, Show } from 'solid-js';
-import { getRankings } from '../api/client';
+import {
+  getRankings,
+  type RankingType,
+  type Ruleset,
+  type RulesetVariant,
+  type UserStatisticsWithUser,
+} from '../api/client.gen';
 import {
   formatAccuracy,
   formatPP,
@@ -12,12 +18,6 @@ import {
   rulesetLabel,
   variantLabel,
 } from '../api/format';
-import type {
-  RankingType,
-  Ruleset,
-  RulesetVariant,
-  UserStatisticsWithUser,
-} from '../api/types';
 import { Choice } from '../components/Choice';
 import { LoadError } from '../components/LoadError';
 import {

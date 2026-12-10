@@ -1,14 +1,18 @@
 import { Title } from '@solidjs/meta';
 import { useParams } from '@solidjs/router';
 import { createMemo, Errored, For, Loading, Show } from 'solid-js';
-import { getScore, replayDownloadUrl } from '../../api/client';
+import {
+  getScore,
+  type Score,
+  type ScoreStatistics,
+} from '../../api/client.gen';
+import { replayDownloadUrl } from '../../api/http';
 import {
   formatAccuracy,
   formatDateTime,
   formatPP,
   formatScore,
 } from '../../api/format';
-import type { Score, ScoreStatistics } from '../../api/types';
 import { LoadError, NotFound, parseId } from '../../components/LoadError';
 import { GradeBadge, ModChips, SourceBadge } from '../../components/ScoreBits';
 

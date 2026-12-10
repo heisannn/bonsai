@@ -4,14 +4,16 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { createSignal, Show, useContext } from 'solid-js';
 import {
-  ApiError,
   changePassword,
   deleteAvatar,
+  type ImpersonationInfo,
+  type Ruleset,
   syncImpersonation,
   uploadAvatar,
-} from '../api/client';
+  type UserExtended,
+} from '../api/client.gen';
+import { ApiError } from '../api/http';
 import { formatDateTime, rulesetLabel } from '../api/format';
-import type { ImpersonationInfo, Ruleset, UserExtended } from '../api/types';
 import { AuthContext } from '../auth';
 import { Choice } from '../components/Choice';
 import { RULESETS } from '../components/ModeSelector';
@@ -49,7 +51,7 @@ function AvatarSection(props: { user: UserExtended }) {
       return;
     }
     try {
-      const result = await uploadAvatar(file);
+      const result = await uploadAvatar({ avatar: file });
       auth.setUser({ ...props.user, avatar_url: withRevision(result.avatar_url) });
       if (fileInput) fileInput.value = '';
       setNotice({ kind: 'status', text: 'Avatar updated.' });
@@ -229,7 +231,7 @@ function ImpersonationSection(props: { info: ImpersonationInfo }) {
     setNotice(null);
     const ruleset = mode();
     try {
-      const updated = await syncImpersonation(ruleset);
+      const updated = await syncImpersonation({ mode: ruleset });
       const current = auth.user();
       auth.setUser(
         current && ruleset !== 'osu'

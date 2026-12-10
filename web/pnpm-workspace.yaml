@@ -15,3 +15,7 @@ minimumReleaseAgeExclude:
   - solid-js
   - '@solidjs/*'
   - filesystem-routing
+
+# orval's esbuild works without its postinstall; pnpm fails the install until this is decided.
+allowBuilds:
+  esbuild: false

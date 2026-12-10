@@ -12,7 +12,7 @@ import {
   refresh,
   Show,
 } from 'solid-js';
-import { listMatches, listOnlineUsers } from '../api/client';
+import { listMatches, listOnlineUsers } from '../api/client.gen';
 import { formatScore, rulesetLabel } from '../api/format';
 import { LoadError } from '../components/LoadError';
 
