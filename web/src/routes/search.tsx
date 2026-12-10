@@ -1,10 +1,11 @@
 import { Title } from '@solidjs/meta';
 import { useSearchParams } from '@solidjs/router';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs';
-import { createMemo, For, Loading, Show } from 'solid-js';
+import { createMemo, Errored, For, Loading, Show } from 'solid-js';
 import { search } from '../api/client';
 import { beatmapStatusLabel } from '../api/format';
 import type { BeatmapsetExtended, UserCompact } from '../api/types';
+import { LoadError } from '../components/LoadError';
 
 function PlayerList(props: { users: readonly UserCompact[] }) {
   return (
@@ -83,6 +84,9 @@ function Results(props: { query: string }) {
   );
   const users = () => results().user?.data ?? [];
   const beatmapsets = () => results().beatmapset?.data ?? [];
+  const userTotal = () => results().user?.total ?? users().length;
+  const beatmapsetTotal = () =>
+    results().beatmapset?.total ?? beatmapsets().length;
 
   return (
     <Tabs defaultValue="all" class="tabs">
@@ -91,10 +95,10 @@ function Results(props: { query: string }) {
           All
         </TabsTab>
         <TabsTab value="players" class="tabs-tab">
-          Players <span class="count num">{users().length}</span>
+          Players <span class="count num">{userTotal()}</span>
         </TabsTab>
         <TabsTab value="beatmaps" class="tabs-tab">
-          Beatmaps <span class="count num">{beatmapsets().length}</span>
+          Beatmaps <span class="count num">{beatmapsetTotal()}</span>
         </TabsTab>
       </TabsList>
       <TabsPanel value="all" class="tabs-panel">
@@ -134,9 +138,15 @@ export default function Search() {
         }
       >
         {(q) => (
-          <Loading fallback={<p class="muted">Searching…</p>} on={q()}>
-            <Results query={q()} />
-          </Loading>
+          <Errored
+            fallback={(error, reset) => (
+              <LoadError what="search results" error={error()} reset={reset} />
+            )}
+          >
+            <Loading fallback={<p class="muted">Searching…</p>} on={q()}>
+              <Results query={q()} />
+            </Loading>
+          </Errored>
         )}
       </Show>
     </section>

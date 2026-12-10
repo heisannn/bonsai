@@ -8,7 +8,14 @@ import { ApiError, login } from '../api/client';
 import { AuthContext } from '../auth';
 
 function safeRedirect(next: string | undefined): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  if (!next || !next.startsWith('/')) return '/';
+  try {
+    const url = new URL(next, location.origin);
+    if (url.origin !== location.origin) return '/';
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
 }
 
 function loginErrorMessage(error: unknown): string {

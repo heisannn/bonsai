@@ -278,6 +278,39 @@ describe('search', () => {
   });
 });
 
+describe('logout', () => {
+  test('clears the user and returns home', async () => {
+    let loggedOut = false;
+    routes['GET /api/v2/me'] = () =>
+      loggedOut ? json(401, { error: 'unauthorized' }) : json(200, cookiezi);
+    routes['POST /api/v2/bonsai/auth/logout'] = () => {
+      loggedOut = true;
+      return json(204);
+    };
+    const screen = renderAt('/does-not-exist');
+    fireEvent.click(await screen.findByRole('button', { name: 'Log out' }));
+    const header = screen.getByRole('banner');
+    expect(
+      await within(header).findByRole('link', { name: 'Log in' }),
+    ).toBeInTheDocument();
+    expect(within(header).queryByText('cookiezi')).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+  });
+
+  test('shows an error and keeps the user when logout fails', async () => {
+    routes['GET /api/v2/me'] = () => json(200, cookiezi);
+    routes['POST /api/v2/bonsai/auth/logout'] = () =>
+      json(500, { error: 'boom' });
+    const screen = renderAt('/');
+    fireEvent.click(await screen.findByRole('button', { name: 'Log out' }));
+    const header = screen.getByRole('banner');
+    expect(await within(header).findByRole('alert')).toHaveTextContent(
+      'Could not log out: boom',
+    );
+    expect(within(header).getByRole('link', { name: 'cookiezi' })).toBeVisible();
+  });
+});
+
 test('unknown paths render the 404 page', async () => {
   const screen = renderAt('/does-not-exist');
   expect(

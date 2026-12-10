@@ -325,6 +325,37 @@ describe('user profile', () => {
     expect(best?.searchParams.get('variant')).toBe('vanilla');
   });
 
+  test('switching ruleset resets the score page to 1', async () => {
+    const fullPage = Array.from({ length: 20 }, (_, i) => score({ id: 100 + i }));
+    routes['GET /api/v2/users/3/scores/best'] = (url) =>
+      json(200, url.searchParams.get('offset') === '0' ? fullPage : [score({ id: 200 })]);
+    routes['GET /api/v2/users/%40cookiezi/taiko'] = () => json(200, profile);
+    const screen = renderAt('/users/@cookiezi');
+    fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+    await waitFor(() =>
+      expect(screen.getByText(/Page 2/)).toBeInTheDocument(),
+    );
+    expect(lastRequest('/api/v2/users/3/scores/best')?.searchParams.get('offset')).toBe('20');
+
+    const rulesets = screen.getByRole('radiogroup', { name: 'Ruleset' });
+    fireEvent.click(within(rulesets).getByRole('radio', { name: 'osu!taiko' }));
+    await waitFor(() =>
+      expect(lastRequest('/api/v2/users/3/scores/best')?.searchParams.get('mode')).toBe('taiko'),
+    );
+    expect(lastRequest('/api/v2/users/3/scores/best')?.searchParams.get('offset')).toBe('0');
+    await waitFor(() =>
+      expect(screen.getByText(/Page 1/)).toBeInTheDocument(),
+    );
+  });
+
+  test('invalid user references render Not Found without fetching', async () => {
+    const screen = renderAt('/users/not a user');
+    expect(
+      await screen.findByRole('heading', { name: 'Not found' }),
+    ).toBeInTheDocument();
+    expect(requests.some((url) => url.pathname.startsWith('/api/v2/users/'))).toBe(false);
+  });
+
   test('explains missing firsts for impersonated players', async () => {
     const screen = renderAt('/users/@cookiezi');
     const tabs = await screen.findByRole('tablist', { name: 'Score type' });
@@ -413,7 +444,150 @@ describe('beatmapset', () => {
   });
 });
 
+describe('beatmapset robustness', () => {
+  const paused = new WeakMap<HTMLMediaElement, boolean>();
+  let pauseCalls = 0;
+
+  beforeEach(() => {
+    routes['GET /api/v2/beatmapsets/39804'] = () => json(200, beatmapset);
+    routes['GET /api/v2/beatmapsets/1'] = () =>
+      json(200, { ...beatmapset, id: 1, title: 'Other', preview_url: '//b.example.com/preview/1.mp3' });
+    for (const id of [129890, 129891]) {
+      routes[`GET /api/v2/beatmaps/${id}/scores`] = () =>
+        json(200, { scores: [score({ id: 30 + id, beatmap_id: id })] });
+    }
+    pauseCalls = 0;
+    vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(
+      function (this: HTMLMediaElement) {
+        return paused.get(this) ?? true;
+      },
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(
+      function (this: HTMLMediaElement) {
+        paused.set(this, false);
+        this.dispatchEvent(new Event('play'));
+        return Promise.resolve();
+      },
+    );
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(
+      function (this: HTMLMediaElement) {
+        pauseCalls++;
+        if (paused.get(this) === false) {
+          paused.set(this, true);
+          this.dispatchEvent(new Event('pause'));
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('a failing /me does not break the leaderboard', async () => {
+    routes['GET /api/v2/me'] = () => json(500, { error: 'boom' });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const screen = renderAt('/beatmapsets/39804');
+    expect(
+      await screen.findByRole('table', { name: 'Beatmap leaderboard' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Something went wrong/)).not.toBeInTheDocument();
+    expect(
+      screen.getAllByRole('link', { name: 'Log in' }).map((link) => link.getAttribute('href')),
+    ).toContain('/login');
+    expect(error).toHaveBeenCalled();
+  });
+
+  test('the leaderboard login link returns to the beatmapset', async () => {
+    const screen = renderAt('/beatmapsets/39804');
+    const section = await screen.findByRole('region', { name: 'Leaderboard' });
+    expect(within(section).getByRole('link', { name: 'Log in' })).toHaveAttribute(
+      'href',
+      '/login?next=%2Fbeatmapsets%2F39804',
+    );
+  });
+
+  test('keeps leaderboard filters when switching difficulty', async () => {
+    const screen = renderAt('/beatmapsets/39804');
+    await screen.findByRole('table', { name: 'Beatmap leaderboard' });
+    const variants = screen.getByRole('radiogroup', { name: 'Variant' });
+    fireEvent.click(within(variants).getByRole('radio', { name: 'Relax' }));
+    await waitFor(() =>
+      expect(lastRequest('/api/v2/beatmaps/129890/scores')?.searchParams.get('variant')).toBe('relax'),
+    );
+    const tabs = screen.getByRole('tablist', { name: 'Difficulty' });
+    fireEvent.click(within(tabs).getByRole('tab', { name: /FOUR DIMENSIONS/ }));
+    flush();
+    await waitFor(() =>
+      expect(lastRequest('/api/v2/beatmaps/129891/scores')?.searchParams.get('variant')).toBe('relax'),
+    );
+    expect(
+      within(screen.getByRole('radiogroup', { name: 'Variant' })).getByRole('radio', { name: 'Relax' }),
+    ).toBeChecked();
+  });
+
+  test('preview player toggles and stops when leaving the set', async () => {
+    const screen = renderAt('/beatmapsets/39804');
+    const button = await screen.findByRole('button', { name: 'Play preview' });
+    fireEvent.click(button);
+    flush();
+    expect(button).toHaveTextContent('Pause preview');
+    fireEvent.click(button);
+    flush();
+    expect(button).toHaveTextContent('Play preview');
+
+    fireEvent.click(button);
+    flush();
+    expect(button).toHaveTextContent('Pause preview');
+    const before = pauseCalls;
+    window.history.pushState({}, '', '/beatmapsets/1');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(
+      await screen.findByRole('heading', { name: /Other/, level: 1 }),
+    ).toBeInTheDocument();
+    expect(pauseCalls).toBeGreaterThan(before);
+    expect(screen.getByRole('button', { name: 'Play preview' })).toBeInTheDocument();
+    const tabs = screen.getByRole('tablist', { name: 'Difficulty' });
+    expect(within(tabs).getAllByRole('tab')[0]).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('invalid beatmapset ids render Not Found without fetching', async () => {
+    const screen = renderAt('/beatmapsets/abc');
+    expect(
+      await screen.findByRole('heading', { name: 'Not found' }),
+    ).toBeInTheDocument();
+    expect(requests.some((url) => url.pathname.startsWith('/api/v2/beatmapsets'))).toBe(false);
+  });
+});
+
 describe('score', () => {
+  test('a 404 renders Not Found without a retry button', async () => {
+    routes['GET /api/v2/scores/57'] = () => json(404, { error: 'not found' });
+    const screen = renderAt('/scores/57');
+    expect(
+      await screen.findByRole('heading', { name: 'Not found' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Could not find this score.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  test('a non-numeric id renders Not Found without fetching', async () => {
+    const screen = renderAt('/scores/abc');
+    expect(
+      await screen.findByRole('heading', { name: 'Not found' }),
+    ).toBeInTheDocument();
+    expect(requests.some((url) => url.pathname.startsWith('/api/v2/scores'))).toBe(false);
+  });
+
+  test('other errors keep the retry button', async () => {
+    routes['GET /api/v2/scores/58'] = () => json(500, { error: 'boom' });
+    const screen = renderAt('/scores/58');
+    expect(
+      await screen.findByRole('button', { name: 'Try again' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load this score: boom');
+  });
+
   test('renders the hit breakdown and replay download', async () => {
     routes['GET /api/v2/scores/55'] = () =>
       json(

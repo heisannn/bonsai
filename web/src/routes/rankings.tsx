@@ -28,6 +28,7 @@ import {
 import { Pager } from '../components/Pager';
 
 const PAGE_SIZE = 50;
+const MAX_PAGE = Math.floor(10000 / PAGE_SIZE) + 1;
 
 type RankingParams = {
   mode: string;
@@ -100,7 +101,7 @@ function Leaderboard(props: {
     }),
   );
   const totalPages = () =>
-    Math.max(1, Math.ceil(rankings().total / PAGE_SIZE));
+    Math.min(Math.ceil(rankings().total / PAGE_SIZE), MAX_PAGE);
 
   return (
     <>
@@ -109,7 +110,12 @@ function Leaderboard(props: {
         fallback={<p class="muted">No players ranked here yet.</p>}
       >
         <div class="table-wrap">
-          <table class="table">
+          <table
+            class="table"
+            aria-label={
+              props.country ? `${props.country} rankings` : 'Global rankings'
+            }
+          >
             <thead>
               <tr>
                 <th scope="col">Rank</th>
@@ -149,12 +155,14 @@ function Leaderboard(props: {
           </table>
         </div>
       </Show>
-      <Pager
-        page={props.page}
-        totalPages={totalPages()}
-        hasNext={props.page < totalPages()}
-        onPage={(page) => props.onPage(page)}
-      />
+      <Show when={rankings().total > 0}>
+        <Pager
+          page={props.page}
+          totalPages={totalPages()}
+          hasNext={props.page < totalPages()}
+          onPage={(page) => props.onPage(page)}
+        />
+      </Show>
     </>
   );
 }

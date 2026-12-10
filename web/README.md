@@ -29,6 +29,31 @@ Every route is code-split automatically; navigating loads only that page's modul
 
 `vitest` runs component tests in jsdom via `@solidjs/testing-library` — add `*.test.tsx` files next to what they test. See `src/components/Counter.test.tsx` for the pattern; note Solid 2.0 batches DOM updates, so tests call `flush()` after firing events before asserting on the DOM.
 
+## Local development
+
+```bash
+pnpm install
+pnpm dev   # http://localhost:5173
+```
+
+The dev server runs on port 5173, the origin the Web API allows by default (`CORS_ORIGINS` defaults to `http://localhost:5173` in `compose.yaml` and the Go server). It proxies two paths so the browser only talks to one origin:
+
+| Path    | Proxied to                                                                        |
+| ------- | --------------------------------------------------------------------------------- |
+| `/api`  | `BONSAI_API_URL` (default `https://api.bonsai-dev.orb.local`)                       |
+| `/d/*`  | `BONSAI_OSU_URL` (default: `BONSAI_API_URL` with `api.` replaced by `osu.`), for `.osz` downloads |
+
+Set these in `web/.env.local` or the shell:
+
+- `BONSAI_API_URL`, `BONSAI_OSU_URL`: dev proxy targets (read by `vite.config.ts`, never shipped to the browser).
+- `VITE_API_BASE`: absolute Web API origin baked into the build, e.g. `https://api.example.com`. Leave unset to call `/api` on the page's own origin (the dev proxy, or a reverse proxy in production).
+- `VITE_OSU_BASE`: origin serving `/d/:id` downloads. Unset in dev uses the proxy; unset in production uses `osu.<current host>`.
+
+On the server side (`compose.yaml`):
+
+- `CORS_ORIGINS`: comma-separated origins allowed to call the API with cookies. Add the web origin when it differs from `http://localhost:5173`.
+- `COOKIE_SECURE`: forces the session cookie's `Secure` flag on or off. Unset, it is on for every domain except `localhost`; set `false` if you serve a non-localhost dev domain over plain HTTP.
+
 ## Usage
 
 Those templates dependencies are maintained via [pnpm](https://pnpm.io) via `pnpm up -Lri`.
@@ -48,7 +73,7 @@ In the project directory, you can run:
 ### `npm run dev`
 
 Runs the app in the development mode.<br>
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
+Open [http://localhost:5173](http://localhost:5173) to view it in the browser.
 
 The page will reload if you make edits.<br>
 

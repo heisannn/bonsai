@@ -199,12 +199,12 @@ export function replayDownloadUrl(id: number): string {
 
 const OSU_BASE: string | undefined = import.meta.env.VITE_OSU_BASE;
 
-// .osz downloads are served by the osu.* subdomain the game client talks to.
 export function beatmapsetDownloadUrl(id: number): string {
-  if (OSU_BASE) return `${OSU_BASE}/d/${seg(id)}`;
-  if (typeof location === 'undefined') return `/d/${seg(id)}`;
-  const host = location.host.replace(/^(www|api)\./, '');
-  return `${location.protocol}//osu.${host}/d/${seg(id)}`;
+  const path = `/d/${seg(id)}`;
+  if (OSU_BASE) return `${OSU_BASE}${path}`;
+  if (import.meta.env.DEV || typeof location === 'undefined') return path;
+  const host = location.hostname.replace(/^(www|api)\./, '');
+  return `${location.protocol}//osu.${host}${path}`;
 }
 
 export function search(options: {

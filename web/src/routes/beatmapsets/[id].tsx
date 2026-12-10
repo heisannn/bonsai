@@ -1,14 +1,17 @@
 import { Title } from '@solidjs/meta';
-import { useParams } from '@solidjs/router';
+import { useLocation, useParams } from '@solidjs/router';
 import { Field, FieldLabel } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs';
 import {
+  createEffect,
   createMemo,
   createSignal,
+  createStore,
   Errored,
   For,
   Loading,
+  onSettled,
   Show,
   useContext,
 } from 'solid-js';
@@ -35,7 +38,7 @@ import type {
 } from '../../api/types';
 import { AuthContext } from '../../auth';
 import { Choice } from '../../components/Choice';
-import { LoadError } from '../../components/LoadError';
+import { LoadError, NotFound, parseId } from '../../components/LoadError';
 import { parseVariant, VariantSelector } from '../../components/ModeSelector';
 import { GradeBadge, ModChips } from '../../components/ScoreBits';
 
@@ -50,6 +53,14 @@ function parseMods(value: string): string[] {
 function PreviewPlayer(props: { src: string }) {
   let audio: HTMLAudioElement | undefined;
   const [playing, setPlaying] = createSignal(false);
+  onSettled(() => () => audio?.pause());
+  createEffect(
+    () => props.src,
+    () => {
+      audio?.pause();
+      setPlaying(false);
+    },
+  );
   return (
     <div class="preview-player">
       <audio
@@ -185,19 +196,21 @@ function ScoreTable(props: {
   variant: RulesetVariant;
   scope: BeatmapScoreScope;
   mods: readonly string[];
+  loggedIn: boolean;
 }) {
-  const result = createMemo(() =>
-    getBeatmapScores(props.beatmap.id, {
+  const result = createMemo(() => {
+    void props.loggedIn;
+    return getBeatmapScores(props.beatmap.id, {
       mode: props.beatmap.mode,
       variant: props.variant,
       type: props.scope,
       mods: props.mods.length > 0 ? props.mods : undefined,
       limit: 50,
-    }),
-  );
+    });
+  });
   return (
     <>
-      <Show when={result().user_score}>
+      <Show when={props.loggedIn && result().user_score}>
         {(mine) => (
           <div class="callout own-score">
             <span class="tag tag-accent">Your best</span>
@@ -256,15 +269,24 @@ function ScoreTable(props: {
   );
 }
 
-function BeatmapLeaderboard(props: { beatmap: Beatmap }) {
+interface LeaderboardFilters {
+  variant: RulesetVariant;
+  scope: BeatmapScoreScope;
+  modsDraft: string;
+  mods: string[];
+}
+
+function BeatmapLeaderboard(props: {
+  beatmap: Beatmap;
+  filters: LeaderboardFilters;
+  setFilters: (update: (draft: LeaderboardFilters) => void) => void;
+}) {
   const auth = useContext(AuthContext);
-  const [variantChoice, setVariant] = createSignal<RulesetVariant>('vanilla');
-  const [scopeChoice, setScope] = createSignal<BeatmapScoreScope>('global');
-  const [modsDraft, setModsDraft] = createSignal('');
-  const [mods, setMods] = createSignal<string[]>([]);
+  const location = useLocation();
   const loggedIn = () => auth.user() !== null;
-  const variant = () => parseVariant(variantChoice(), props.beatmap.mode);
-  const scope = () => (loggedIn() ? scopeChoice() : 'global');
+  const variant = () => parseVariant(props.filters.variant, props.beatmap.mode);
+  const scope = () => (loggedIn() ? props.filters.scope : 'global');
+  const mods = () => props.filters.mods;
 
   return (
     <section class="leaderboard" aria-labelledby={`lb-${props.beatmap.id}`}>
@@ -273,7 +295,11 @@ function BeatmapLeaderboard(props: { beatmap: Beatmap }) {
         <VariantSelector
           ruleset={props.beatmap.mode}
           value={variant()}
-          onChange={(next) => setVariant(next)}
+          onChange={(next) =>
+            props.setFilters((draft) => {
+              draft.variant = next;
+            })
+          }
         />
         <Choice
           label="Leaderboard scope"
@@ -283,20 +309,31 @@ function BeatmapLeaderboard(props: { beatmap: Beatmap }) {
             { value: 'country', label: 'Country', disabled: !loggedIn() },
             { value: 'friends', label: 'Friends', disabled: !loggedIn() },
           ]}
-          onChange={(next) => setScope(next)}
+          onChange={(next) =>
+            props.setFilters((draft) => {
+              draft.scope = next;
+            })
+          }
         />
         <form
           class="filter-form"
           onSubmit={(event) => {
             event.preventDefault();
-            setMods(parseMods(modsDraft()));
+            const next = parseMods(props.filters.modsDraft);
+            props.setFilters((draft) => {
+              draft.mods = next;
+            });
           }}
         >
           <Field class="filter-field">
             <FieldLabel>Mod filter</FieldLabel>
             <Input
-              value={modsDraft()}
-              onValueChange={(value) => setModsDraft(value)}
+              value={props.filters.modsDraft}
+              onValueChange={(value) =>
+                props.setFilters((draft) => {
+                  draft.modsDraft = value;
+                })
+              }
               placeholder="e.g. HD,HR"
               autocomplete="off"
             />
@@ -308,7 +345,12 @@ function BeatmapLeaderboard(props: { beatmap: Beatmap }) {
       </div>
       <Show when={!loggedIn()}>
         <p class="muted hint">
-          <a href="/login">Log in</a> to see country and friend rankings.
+          <a
+            href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
+          >
+            Log in
+          </a>{' '}
+          to see country and friend rankings.
         </p>
       </Show>
       <Errored
@@ -318,13 +360,14 @@ function BeatmapLeaderboard(props: { beatmap: Beatmap }) {
       >
         <Loading
           fallback={<p class="muted">Loading leaderboard…</p>}
-          on={[variant(), scope(), mods().join(',')]}
+          on={[variant(), scope(), mods().join(','), loggedIn()]}
         >
           <ScoreTable
             beatmap={props.beatmap}
             variant={variant()}
             scope={scope()}
-            mods={mods()}
+            mods={[...mods()]}
+            loggedIn={loggedIn()}
           />
         </Loading>
       </Errored>
@@ -339,6 +382,12 @@ function BeatmapsetView(props: { id: number }) {
       (a, b) => a.difficulty_rating - b.difficulty_rating,
     ),
   );
+  const [filters, setFilters] = createStore<LeaderboardFilters>({
+    variant: 'vanilla',
+    scope: 'global',
+    modsDraft: '',
+    mods: [],
+  });
 
   return (
     <>
@@ -369,7 +418,11 @@ function BeatmapsetView(props: { id: number }) {
             {(beatmap) => (
               <TabsPanel value={String(beatmap.id)} class="tabs-panel">
                 <DifficultyStats beatmap={beatmap} />
-                <BeatmapLeaderboard beatmap={beatmap} />
+                <BeatmapLeaderboard
+                  beatmap={beatmap}
+                  filters={filters}
+                  setFilters={setFilters}
+                />
               </TabsPanel>
             )}
           </For>
@@ -381,17 +434,22 @@ function BeatmapsetView(props: { id: number }) {
 
 export default function BeatmapsetPage() {
   const params = useParams<{ id: string }>();
+  const id = createMemo(() => parseId(params.id));
   return (
     <div class="beatmapset-page">
-      <Errored
-        fallback={(error, reset) => (
-          <LoadError what="this beatmap set" error={error()} reset={reset} />
+      <Show when={id()} keyed fallback={<NotFound what="this beatmap set" />}>
+        {(setId) => (
+          <Errored
+            fallback={(error, reset) => (
+              <LoadError what="this beatmap set" error={error()} reset={reset} />
+            )}
+          >
+            <Loading fallback={<p class="muted">Loading beatmap…</p>}>
+              <BeatmapsetView id={setId} />
+            </Loading>
+          </Errored>
         )}
-      >
-        <Loading fallback={<p class="muted">Loading beatmap…</p>} on={params.id}>
-          <BeatmapsetView id={Number(params.id)} />
-        </Loading>
-      </Errored>
+      </Show>
     </div>
   );
 }

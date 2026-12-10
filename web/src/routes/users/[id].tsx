@@ -27,7 +27,7 @@ import type {
   ScoreType,
   UserExtended,
 } from '../../api/types';
-import { LoadError } from '../../components/LoadError';
+import { LoadError, NotFound } from '../../components/LoadError';
 import {
   ModeSelector,
   parseRuleset,
@@ -37,6 +37,10 @@ import { Pager } from '../../components/Pager';
 import { GradeBadge, ModChips, SourceBadge } from '../../components/ScoreBits';
 
 const SCORES_PER_PAGE = 20;
+
+function isUserRef(value: string | undefined): value is string {
+  return !!value && /^(@.+|[1-9]\d*)$/.test(value);
+}
 
 function ScoreItem(props: { score: Score }) {
   const weight = () => props.score.weight;
@@ -142,7 +146,12 @@ function ScoreSection(props: {
   variant: RulesetVariant;
   empty: string;
 }) {
-  const [page, setPage] = createSignal(1);
+  const [page, setPage] = createSignal(() => {
+    void props.mode;
+    void props.variant;
+    void props.user.id;
+    return 1;
+  });
   const [includeFails, setIncludeFails] = createSignal(false);
   return (
     <>
@@ -370,18 +379,26 @@ export default function UserPage() {
           }
         />
       </div>
-      <Errored
-        fallback={(error, reset) => (
-          <LoadError what="this player" error={error()} reset={reset} />
-        )}
+      <Show
+        when={isUserRef(params.id) && params.id}
+        keyed
+        fallback={<NotFound what="this player" />}
       >
-        <Loading
-          fallback={<p class="muted">Loading player…</p>}
-          on={[params.id, mode(), variant()]}
-        >
-          <Profile id={params.id} mode={mode()} variant={variant()} />
-        </Loading>
-      </Errored>
+        {(id) => (
+          <Errored
+            fallback={(error, reset) => (
+              <LoadError what="this player" error={error()} reset={reset} />
+            )}
+          >
+            <Loading
+              fallback={<p class="muted">Loading player…</p>}
+              on={[mode(), variant()]}
+            >
+              <Profile id={id} mode={mode()} variant={variant()} />
+            </Loading>
+          </Errored>
+        )}
+      </Show>
     </div>
   );
 }

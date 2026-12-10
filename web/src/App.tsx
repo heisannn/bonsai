@@ -2,7 +2,7 @@ import { Title } from '@solidjs/meta';
 import { useMatch, useNavigate } from '@solidjs/router';
 import { Button } from '@ui-sdk/solid/button';
 import { Input } from '@ui-sdk/solid/input';
-import { Errored, Loading, Show, useContext } from 'solid-js';
+import { createSignal, Errored, Loading, Show, useContext } from 'solid-js';
 import { AuthContext, AuthProvider } from './auth';
 import { Router } from './router';
 import './App.css';
@@ -50,6 +50,7 @@ function GuestControls() {
 function AuthControls() {
   const auth = useContext(AuthContext);
   const navigate = useNavigate();
+  const [logoutError, setLogoutError] = createSignal<string | null>(null);
   return (
     <Show when={auth.user()} fallback={<GuestControls />}>
       {(user) => (
@@ -67,10 +68,24 @@ function AuthControls() {
           <Button
             class="button button-ghost"
             pendingAnnouncement="Logging out"
-            onClick={() => auth.logout().then(() => navigate('/'))}
+            onClick={() => {
+              setLogoutError(null);
+              return auth.logout().then(
+                () => navigate('/'),
+                (error: unknown) =>
+                  setLogoutError(`Could not log out: ${errorMessage(error)}`),
+              );
+            }}
           >
             Log out
           </Button>
+          <Show when={logoutError()}>
+            {(message) => (
+              <span class="form-error" role="alert">
+                {message()}
+              </span>
+            )}
+          </Show>
         </>
       )}
     </Show>

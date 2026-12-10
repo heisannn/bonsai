@@ -9,7 +9,7 @@ import {
   formatScore,
 } from '../../api/format';
 import type { Score, ScoreStatistics } from '../../api/types';
-import { LoadError } from '../../components/LoadError';
+import { LoadError, NotFound, parseId } from '../../components/LoadError';
 import { GradeBadge, ModChips, SourceBadge } from '../../components/ScoreBits';
 
 const HIT_LABELS: readonly { key: keyof ScoreStatistics; label: string }[] = [
@@ -145,17 +145,22 @@ function ScoreView(props: { id: number }) {
 
 export default function ScorePage() {
   const params = useParams<{ id: string }>();
+  const id = createMemo(() => parseId(params.id));
   return (
     <div class="score-page">
-      <Errored
-        fallback={(error, reset) => (
-          <LoadError what="this score" error={error()} reset={reset} />
+      <Show when={id()} keyed fallback={<NotFound what="this score" />}>
+        {(scoreId) => (
+          <Errored
+            fallback={(error, reset) => (
+              <LoadError what="this score" error={error()} reset={reset} />
+            )}
+          >
+            <Loading fallback={<p class="muted">Loading score…</p>}>
+              <ScoreView id={scoreId} />
+            </Loading>
+          </Errored>
         )}
-      >
-        <Loading fallback={<p class="muted">Loading score…</p>} on={params.id}>
-          <ScoreView id={Number(params.id)} />
-        </Loading>
-      </Errored>
+      </Show>
     </div>
   );
 }
