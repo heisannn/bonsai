@@ -22,16 +22,14 @@ import (
 const (
 	sessionCookie = "bonsai_session"
 	sessionTTL    = 30 * 24 * time.Hour
-	// touchInterval bounds how stale web_sessions.last_seen_at may get.
 	touchInterval = time.Hour
 )
 
-// allModes is every stored mode a new account gets a user_stats row for.
 var allModes = []int16{0, 1, 2, 3, 4, 5, 6, 7, 8}
 
-// dummyHash is checked when a login names no usable account, so the response
-// takes as long as a wrong password and does not reveal whether the name exists.
-var dummyHash = sync.OnceValue(func() string {
+// timingEqualizerHash is checked against when the account is missing or is an
+// impersonation account, so a failed login costs one bcrypt either way.
+var timingEqualizerHash = sync.OnceValue(func() string {
 	h, err := auth.HashPasswordPlain("bonsai timing equalizer")
 	if err != nil {
 		panic(err)
@@ -44,8 +42,6 @@ func hashToken(token string) []byte {
 	return sum[:]
 }
 
-// sessionToken reads the session token from the cookie, then from a Bearer
-// Authorization header. fromCookie reports which one it came from.
 func sessionToken(c *echo.Context) (token string, fromCookie bool) {
 	if ck, err := c.Cookie(sessionCookie); err == nil && ck.Value != "" {
 		return ck.Value, true
@@ -56,10 +52,6 @@ func sessionToken(c *echo.Context) (token string, fromCookie bool) {
 	return "", false
 }
 
-// resolveAuth returns the logged-in user, or nil when the request carries no
-// valid session. Only database failures are errors. A session past half its
-// lifetime slides forward by sessionTTL; otherwise last_seen_at is refreshed
-// at most every touchInterval.
 func (s *Server) resolveAuth(c *echo.Context) (*sqlc.User, error) {
 	token, fromCookie := sessionToken(c)
 	if token == "" {
@@ -73,22 +65,32 @@ func (s *Server) resolveAuth(c *echo.Context) (*sqlc.User, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refreshSessionIfNeeded(c, row.WebSession, token, fromCookie); err != nil {
+		return nil, err
+	}
+	return &row.User, nil
+}
+
+// refreshSessionIfNeeded slides the expiry once less than half the TTL is left
+// and records activity at most once per touchInterval. A cookie session gets
+// the new expiry on its cookie; a Bearer client keeps its token unchanged.
+func (s *Server) refreshSessionIfNeeded(c *echo.Context, ws sqlc.WebSession, token string, fromCookie bool) error {
 	now := s.now()
-	ws := row.WebSession
 	var extended *time.Time
 	if ws.ExpiresAt.Sub(now) < sessionTTL/2 {
 		e := now.Add(sessionTTL)
 		extended = &e
 	}
-	if extended != nil || now.Sub(ws.LastSeenAt) >= touchInterval {
-		if err := s.q.TouchWebSession(ctx, sqlc.TouchWebSessionParams{TokenHash: ws.TokenHash, ExpiresAt: extended}); err != nil {
-			return nil, err
-		}
-		if extended != nil && fromCookie {
-			c.SetCookie(s.sessionCookie(token, *extended, int(sessionTTL/time.Second)))
-		}
+	if extended == nil && now.Sub(ws.LastSeenAt) < touchInterval {
+		return nil
 	}
-	return &row.User, nil
+	if err := s.q.TouchWebSession(c.Request().Context(), sqlc.TouchWebSessionParams{TokenHash: ws.TokenHash, ExpiresAt: extended}); err != nil {
+		return err
+	}
+	if extended != nil && fromCookie {
+		c.SetCookie(s.sessionCookie(token, *extended, int(sessionTTL/time.Second)))
+	}
+	return nil
 }
 
 func (s *Server) sessionCookie(value string, expires time.Time, maxAge int) *http.Cookie {
@@ -104,8 +106,6 @@ func (s *Server) sessionCookie(value string, expires time.Time, maxAge int) *htt
 	}
 }
 
-// createSession stores a new web session for userID through q and returns the
-// cookie carrying its token.
 func (s *Server) createSession(ctx context.Context, q sqlc.Querier, userID int32) (*http.Cookie, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -126,9 +126,10 @@ func (s *Server) CleanupExpiredSessions(ctx context.Context) (int64, error) {
 	return s.q.DeleteExpiredWebSessions(ctx)
 }
 
-// registerBody mirrors api.RegisterRequest with a plain string email, so a
-// malformed address is a 422 form error rather than a decode failure.
-type registerBody struct {
+// rawRegisterRequest is bound instead of the generated request type, whose
+// email field is a validated format: a malformed email must reach
+// auth.ValidateRegistration and come back as a form error, not a bind error.
+type rawRegisterRequest struct {
 	Username  string `json:"username"`
 	UserEmail string `json:"user_email"`
 	Password  string `json:"password"`
@@ -136,7 +137,7 @@ type registerBody struct {
 
 // RegisterWebAccount handles POST /api/v2/bonsai/auth/register.
 func (s *Server) RegisterWebAccount(c *echo.Context) error {
-	var req registerBody
+	var req rawRegisterRequest
 	if err := c.Bind(&req); err != nil {
 		return badRequest(c, "invalid request body")
 	}
@@ -174,8 +175,6 @@ func (s *Server) RegisterWebAccount(c *echo.Context) error {
 		cookie, err = s.createSession(ctx, q, u.ID)
 		return err
 	})
-	// A concurrent registration can take the name or email between the
-	// lookup and the insert.
 	if taken, ok := uniqueViolation(err); ok {
 		return registrationError(c, taken)
 	}
@@ -190,7 +189,6 @@ func (s *Server) RegisterWebAccount(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, out)
 }
 
-// uniqueViolation maps a users unique-constraint error to the form error it means.
 func uniqueViolation(err error) (auth.RegistrationErrors, bool) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
@@ -213,7 +211,7 @@ func registrationError(c *echo.Context, errs auth.RegistrationErrors) error {
 	return c.JSON(http.StatusUnprocessableEntity, body)
 }
 
-func (s *Server) validateRegistration(ctx context.Context, req registerBody) (auth.RegistrationErrors, error) {
+func (s *Server) validateRegistration(ctx context.Context, req rawRegisterRequest) (auth.RegistrationErrors, error) {
 	var nameTaken, emailTaken bool
 	var err error
 	if auth.UsernameNeedsLookup(req.Username) {
@@ -250,8 +248,8 @@ func (s *Server) LoginWebAccount(c *echo.Context) error {
 		return err
 	}
 	passwordMD5 := auth.MD5Hex(req.Password)
-	if err != nil || u.BanchoUserID != nil {
-		auth.VerifyPasswordMD5(passwordMD5, dummyHash())
+	if err != nil || isImpersonation(u) {
+		auth.VerifyPasswordMD5(passwordMD5, timingEqualizerHash())
 		return unauthorized(c)
 	}
 	if !auth.VerifyPasswordMD5(passwordMD5, u.PwBcrypt) {

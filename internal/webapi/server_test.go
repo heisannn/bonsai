@@ -26,8 +26,6 @@ import (
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 )
 
-// fakeDB is an in-memory sqlc.Querier covering the queries api.* runs.
-// Anything else hits the nil embedded interface and panics.
 type fakeDB struct {
 	sqlc.Querier
 
@@ -43,10 +41,9 @@ type fakeDB struct {
 	banchoBest  []sqlc.BanchoBestScore
 	friends     map[int32][]int32
 	calls       map[string]int
-	createUser  func(sqlc.CreateUserParams) error // optional failure injection
+	createUser  func(sqlc.CreateUserParams) error
 }
 
-// count records a call to the named query.
 func (f *fakeDB) count(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -149,8 +146,6 @@ func (f *fakeDB) GetUserStats(_ context.Context, p sqlc.GetUserStatsParams) (sql
 	return get(f, f.stats, [2]int32{p.UserID, int32(p.Mode)})
 }
 
-// rank counts unrestricted local users of the same mode (and country, when
-// sameCountry) with more pp, like GetGlobalRank / GetCountryRank.
 func (f *fakeDB) rank(userID int32, mode int16, sameCountry bool) int32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,7 +255,6 @@ func (f *fakeDB) GetBeatmapByMD5(_ context.Context, md5 string) (sqlc.Beatmap, e
 	return f.findMap(func(b sqlc.Beatmap) bool { return b.Md5 == md5 })
 }
 
-// filterMaps returns the maps keep matches, counting one call to name.
 func (f *fakeDB) filterMaps(name string, keep func(sqlc.Beatmap) bool) []sqlc.Beatmap {
 	f.count(name)
 	f.mu.Lock()
@@ -299,7 +293,6 @@ func (f *fakeDB) ListBeatmapsetsByIDs(_ context.Context, ids []int32) ([]sqlc.Be
 	return out, nil
 }
 
-// Every set has 7 favourites and an 8.5 rating, except set 1's rating-less sibling 2.
 func (f *fakeDB) CountFavouritesBySetIDs(_ context.Context, ids []int32) ([]sqlc.CountFavouritesBySetIDsRow, error) {
 	f.count("CountFavouritesBySetIDs")
 	out := make([]sqlc.CountFavouritesBySetIDsRow, len(ids))
@@ -320,8 +313,6 @@ func (f *fakeDB) ListBeatmapsetRatings(_ context.Context, ids []int32) ([]sqlc.L
 	return out, nil
 }
 
-// scoreRows returns the matching scores with their map and set, sorted by
-// less, paged like the sqlc queries.
 func scoreRows[R any](f *fakeDB, keep func(sqlc.Score) bool, less func(a, b sqlc.Score) int, offset, limit int32,
 	row func(sqlc.Score, sqlc.Beatmap, sqlc.Beatmapset) R) []R {
 	f.mu.Lock()
@@ -440,7 +431,6 @@ func (f *fakeDB) GetScoreWithDetails(_ context.Context, id int64) (sqlc.GetScore
 	return rows[0], nil
 }
 
-// leaderboard is ListLeaderboardByPP / ByScore over the fake tables.
 func (f *fakeDB) leaderboard(mode int16, country *string, byScore bool) []sqlc.ListLeaderboardByPPRow {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -520,7 +510,6 @@ func (f *fakeDB) GetServerStats(context.Context, time.Time) (sqlc.GetServerStats
 	return sqlc.GetServerStatsRow{RegisteredUsers: 3, TotalScores: 42, OnlineUsers: 1}, nil
 }
 
-// harness serves api.* over a fakeDB seeded with a small world.
 type harness struct {
 	t   *testing.T
 	db  *fakeDB
@@ -570,7 +559,6 @@ func newHarness(t *testing.T) *harness {
 		{ID: 102, MapMd5: "md5-dive", UserID: 5, Score: 2000, Pp: 400, Accuracy: 100, Grade: "X", Passed: true, Status: 2, PlayedAt: played},
 		{ID: 103, MapMd5: "md5-disco", UserID: 3, Score: 500, Pp: 100, Accuracy: 95, Grade: "A", Passed: true, Status: 2, PlayedAt: played.Add(time.Hour)},
 		{ID: 104, MapMd5: "md5-disco", UserID: 3, Score: 50, Accuracy: 40, Grade: "F", Status: 0, PlayedAt: played.Add(2 * time.Hour)},
-		// Impersonation user's local plays: one beats its Bancho score, one does not.
 		{ID: 200, MapMd5: "md5-dive", UserID: 6, Score: 3000, Pp: 700, Accuracy: 99.5, Grade: "S", Passed: true, Status: 2, PlayedAt: played},
 		{ID: 201, MapMd5: "md5-disco", UserID: 6, Score: 10, Pp: 50, Accuracy: 90, Grade: "A", Passed: true, Status: 2, PlayedAt: played},
 	}
@@ -626,7 +614,6 @@ func (h *harness) mustStatus(r response, want int) {
 	}
 }
 
-// login returns a Cookie header value for user.
 func (h *harness) login(name string) string {
 	h.t.Helper()
 	r := h.do(http.MethodPost, "/api/v2/bonsai/auth/login", `{"username":"`+name+`","password":"`+testPassword+`"}`)
@@ -777,7 +764,6 @@ func TestGetUser(t *testing.T) {
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/users/@nobody", ""), http.StatusNotFound)
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/users/abc", ""), http.StatusNotFound)
 
-	// Restricted users are visible only to themselves.
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/users/5", ""), http.StatusNotFound)
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/users/5", "", "Cookie", h.login("alice")), http.StatusNotFound)
 	r := h.do(http.MethodGet, "/api/v2/users/5/osu", "", "Cookie", h.login("hidden"))
@@ -852,7 +838,6 @@ func TestImpersonationBestMerge(t *testing.T) {
 	for _, s := range scores {
 		got = append(got, entry{s.Id, *s.Source, *s.Pp})
 	}
-	// Local 200 (700pp) beats Bancho 9001 on the same map; Bancho 9002 beats local 201.
 	want := []entry{{200, api.Local, 700}, {9002, api.Bancho, 600}, {9003, api.Bancho, 500}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("merged = %+v, want %+v", got, want)
@@ -873,7 +858,6 @@ func TestImpersonationBestMerge(t *testing.T) {
 		t.Fatalf("merged page = %s", r.Body)
 	}
 
-	// Relax has no Bancho counterpart, so only local scores apply.
 	r = h.do(http.MethodGet, "/api/v2/users/6/scores/best?variant=relax", "")
 	h.mustStatus(r, http.StatusOK)
 	if strings.TrimSpace(r.Body.String()) != "[]" {
@@ -922,15 +906,12 @@ func TestBeatmapScores(t *testing.T) {
 		return out
 	}
 
-	// The restricted player's score is hidden from everyone else, and the
-	// impersonation user's 3000 is left out as in rankings and firsts.
 	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores", "")); !slices.Equal(got, []int64{101, 100}) {
 		t.Fatalf("global = %v", got)
 	}
 	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?offset=1&limit=1", "")); !slices.Equal(got, []int64{100}) {
 		t.Fatalf("paged = %v", got)
 	}
-	// An offset near int32 max is capped instead of overflowing offset + limit.
 	if got := ids(h.do(http.MethodGet, "/api/v2/beatmaps/129891/scores?offset=2147483647&limit=100", "")); len(got) != 0 {
 		t.Fatalf("huge offset = %v", got)
 	}
@@ -976,7 +957,6 @@ func TestScoreAndReplay(t *testing.T) {
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/scores/999", ""), http.StatusNotFound)
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/scores/102", ""), http.StatusNotFound)
 
-	// No replays directory yet.
 	h.mustStatus(h.do(http.MethodGet, "/api/v2/scores/100/download", ""), http.StatusNotFound)
 
 	frames := []byte("lzma-frames")

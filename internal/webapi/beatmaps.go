@@ -139,8 +139,6 @@ func (s *Server) leaderboardScore(sc sqlc.Score, beatmapID int32, u sqlc.User) a
 	return out
 }
 
-// viewerScore is the viewer's own best on bm with its global position, or
-// nil when they have none.
 func (s *Server) viewerScore(c *echo.Context, viewer sqlc.User, bm sqlc.Beatmap, mode int16) (*api.BeatmapUserScore, error) {
 	ctx := c.Request().Context()
 	best, err := s.q.GetBestScore(ctx, sqlc.GetBestScoreParams{UserID: viewer.ID, MapMd5: bm.Md5, Mode: mode})

@@ -27,7 +27,6 @@ type OSRHeader struct {
 	OnlineScoreID int64
 }
 
-// osrVersion is the client version written into served replays.
 const osrVersion int32 = 20240101
 
 // windowsEpochTicks is 0001-01-01 to 1970-01-01 in 100 ns ticks (.NET DateTime).
@@ -61,8 +60,6 @@ func EncodeOSR(h OSRHeader, lzmaFrames []byte) []byte {
 	return b.Bytes()
 }
 
-// writeOsuString writes 0x00 for an empty string, else 0x0b, the ULEB128
-// byte length and the UTF-8 bytes.
 func writeOsuString(b *bytes.Buffer, s string) {
 	if s == "" {
 		b.WriteByte(0x00)

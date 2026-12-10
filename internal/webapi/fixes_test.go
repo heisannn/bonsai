@@ -23,7 +23,6 @@ import (
 
 func TestRankingsUseListOrderWithoutPerRowQueries(t *testing.T) {
 	h := newHarness(t)
-	// Carol has ranked score but no pp: she is on the score ranking only.
 	carol := h.db.addUser(sqlc.User{Name: "Carol", Privileges: h.alice.Privileges, Country: "JP"})
 	h.db.stats[[2]int32{carol.ID, 0}] = sqlc.UserStat{UserID: carol.ID, RankedScore: 75}
 
@@ -92,7 +91,6 @@ func TestSearchBatchesBeatmapsets(t *testing.T) {
 
 func TestImpersonationBestPrefetchesMaps(t *testing.T) {
 	h := newHarness(t)
-	// Bancho knows this map under another id; bonsai finds it by md5.
 	h.db.banchoBest = append(h.db.banchoBest, sqlc.BanchoBestScore{
 		UserID: 6, BanchoScoreID: 9004, BeatmapID: 999, MapMd5: "md5-disco-hard", Score: 1, Pp: 550, Accuracy: 90, Grade: "B",
 	})
@@ -155,7 +153,6 @@ func TestAuthRateLimit(t *testing.T) {
 		t.Fatalf("body = %s", r.Body)
 	}
 	h.mustStatus(h.do(http.MethodPost, "/api/v2/bonsai/auth/register", `{}`), http.StatusTooManyRequests)
-	// Clients behind the (private-network) proxy are told apart by X-Forwarded-For.
 	for _, client := range []string{"203.0.113.7", "203.0.113.7", "203.0.113.8"} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/bonsai/auth/login", strings.NewReader(body))
 		req.RemoteAddr = "10.0.0.2:41234"
@@ -170,7 +167,7 @@ func TestAuthRateLimit(t *testing.T) {
 }
 
 func TestLoginWithoutAccountChecksDummyHash(t *testing.T) {
-	cost, err := bcrypt.Cost([]byte(dummyHash()))
+	cost, err := bcrypt.Cost([]byte(timingEqualizerHash()))
 	if err != nil || cost != bcrypt.DefaultCost {
 		t.Fatalf("dummy hash cost = %d, %v", cost, err)
 	}
@@ -196,14 +193,12 @@ func TestSessionLifecycle(t *testing.T) {
 	session := h.login("alice")
 	hash := string(hashToken(strings.TrimPrefix(session, sessionCookie+"=")))
 
-	// Fresh sessions are left alone.
 	r := h.do(http.MethodGet, "/api/v2/me", "", "Cookie", session)
 	h.mustStatus(r, http.StatusOK)
 	if sessionCookieOf(r) != nil {
 		t.Fatal("fresh session re-issued its cookie")
 	}
 
-	// Past half its lifetime the session slides forward and the cookie follows.
 	ws := h.db.sessions[hash]
 	ws.ExpiresAt = time.Now().Add(sessionTTL/2 - time.Minute)
 	h.db.sessions[hash] = ws
@@ -216,7 +211,6 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("expires_at not extended: %v", got)
 	}
 
-	// A stale last_seen_at is refreshed without touching the expiry.
 	ws = h.db.sessions[hash]
 	ws.LastSeenAt = time.Now().Add(-2 * touchInterval)
 	expires := ws.ExpiresAt
@@ -226,7 +220,6 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("touched session = %+v", got)
 	}
 
-	// Logging in again replaces the session the request carried.
 	h.mustStatus(h.do(http.MethodPost, "/api/v2/bonsai/auth/login",
 		`{"username":"alice","password":"`+testPassword+`"}`, "Cookie", session), http.StatusOK)
 	if _, ok := h.db.sessions[hash]; ok {
@@ -236,7 +229,6 @@ func TestSessionLifecycle(t *testing.T) {
 		t.Fatalf("sessions = %d", len(h.db.sessions))
 	}
 
-	// Expired rows are cleaned up.
 	h.db.sessions["expired"] = sqlc.WebSession{ExpiresAt: time.Now().Add(-time.Second)}
 	if n, err := h.srv.CleanupExpiredSessions(t.Context()); err != nil || n != 1 {
 		t.Fatalf("cleanup = %d, %v", n, err)
@@ -340,5 +332,43 @@ func TestReplayHeaderClampsOutOfRangeCounts(t *testing.T) {
 	}, []byte("f"))
 	if !bytes.Equal(r.Body.Bytes(), want) {
 		t.Fatalf("replay = %x\nwant %x", r.Body.Bytes(), want)
+	}
+}
+
+// The web client calls encodeURIComponent("@name"), so the router must decode
+// %40 before the handler sees the "@" prefix.
+func TestGetUserByPercentEncodedUsername(t *testing.T) {
+	h := newHarness(t)
+	for target, want := range map[string]int32{
+		"/api/v2/users/%40alice":           h.alice.ID,
+		"/api/v2/users/%40Bob%20Smith/osu": h.bob.ID,
+	} {
+		r := h.do(http.MethodGet, target, "")
+		h.mustStatus(r, http.StatusOK)
+		var u api.UserExtended
+		r.decode(&u)
+		if u.Id != want {
+			t.Fatalf("%s = %+v, want user %d", target, u, want)
+		}
+	}
+}
+
+// The Vite dev server origin must be allowed by default, with no CORS config.
+func TestLoginFromViteDevOrigin(t *testing.T) {
+	h := newHarness(t)
+	if len(h.cfg.CORSOrigins) != 0 {
+		t.Fatalf("harness sets CORSOrigins = %v", h.cfg.CORSOrigins)
+	}
+	login := `{"username":"alice","password":"` + testPassword + `"}`
+	r := h.do(http.MethodPost, "/api/v2/bonsai/auth/login", login, "Origin", "http://localhost:5173")
+	h.mustStatus(r, http.StatusOK)
+	if got := r.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("Access-Control-Allow-Origin = %q", got)
+	}
+	if got := r.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("Access-Control-Allow-Credentials = %q", got)
+	}
+	if sessionCookieOf(r) == nil {
+		t.Fatal("login set no session cookie")
 	}
 }

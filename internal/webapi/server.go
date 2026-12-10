@@ -25,11 +25,8 @@ import (
 	"github.com/heisannn/bonsai/internal/ppy"
 )
 
-// onlineWindow is how recently a bancho session must have been seen for the
-// player to count as online, as in the osu service.
 const onlineWindow = 5 * time.Minute
 
-// maxOffset caps offset-paged lists so offset + limit stays far from int32 overflow.
 const maxOffset = 10000
 
 // TxFunc runs fn against queries inside one database transaction.
@@ -37,19 +34,16 @@ type TxFunc func(ctx context.Context, fn func(sqlc.Querier) error) error
 
 // Server implements api.ServerInterface.
 type Server struct {
-	q      sqlc.Querier
-	tx     TxFunc // nil runs transactional work directly on q
-	cfg    config.Config
-	logger *slog.Logger
-	now    func() time.Time
-	// authRate limits login and register attempts per client IP.
+	q        sqlc.Querier
+	tx       TxFunc
+	cfg      config.Config
+	logger   *slog.Logger
+	now      func() time.Time
 	authRate middleware.RateLimiterMemoryStoreConfig
 }
 
 var _ api.ServerInterface = (*Server)(nil)
 
-// defaultAuthRate allows bursts of 20 auth attempts per IP, refilling one
-// every three seconds.
 var defaultAuthRate = middleware.RateLimiterMemoryStoreConfig{Rate: 1.0 / 3, Burst: 20, ExpiresIn: 10 * time.Minute}
 
 // NewServer builds a Server. A nil logger discards logs; a nil tx runs
@@ -80,7 +74,6 @@ func unauthorized(c *echo.Context) error {
 }
 func notFound(c *echo.Context) error { return errorJSON(c, http.StatusNotFound, "not found") }
 
-// page clamps limit to [1, maxLimit] (default 50) and offset to [0, maxOffset].
 func page(limit, offset *int32, maxLimit int32) (int32, int32) {
 	l, o := int32(50), int32(0)
 	if limit != nil {
@@ -133,8 +126,6 @@ func countryName(code string) string {
 	return code
 }
 
-// canSee reports whether viewer may see u: unrestricted users are public,
-// restricted ones only to themselves and staff.
 func canSee(viewer *sqlc.User, u sqlc.User) bool {
 	if auth.Privileges(u.Privileges).Has(auth.PrivUnrestricted) {
 		return true
@@ -195,8 +186,6 @@ func (s *Server) beatmapsetCompact(set sqlc.Beatmapset) api.BeatmapsetCompact {
 	}
 }
 
-// beatmapsetsExtended adds beatmaps, favourites and rating to sets in three
-// queries, whatever len(sets) is.
 func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset) ([]api.BeatmapsetExtended, error) {
 	ids := make([]int32, len(sets))
 	for i, set := range sets {
@@ -245,7 +234,6 @@ func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset
 	return out, nil
 }
 
-// modsJSON converts a stable bitmask to osu!api mods; no mods is an empty list.
 func modsJSON(mods int32) []api.Mod {
 	out := []api.Mod{}
 	if mods == 0 {
@@ -257,7 +245,6 @@ func modsJSON(mods int32) []api.Mod {
 	return out
 }
 
-// scoreFields are the columns shared by local scores and synced Bancho best scores.
 type scoreFields struct {
 	id                                   int64
 	userID                               int32
@@ -289,8 +276,6 @@ func banchoFields(sc sqlc.BanchoBestScore) scoreFields {
 	}
 }
 
-// scoreJSON renders f in osu!api's 2022-07-05 score format. Accuracy is
-// stored as a percentage; the API wants a 0..1 fraction.
 func scoreJSON(f scoreFields, beatmapID int32) api.Score {
 	_, rulesetID := modeToRuleset(f.mode)
 	stats := api.ScoreStatistics{Great: f.n300, Ok: f.n100, Meh: f.n50, Miss: f.nmiss}
@@ -321,8 +306,6 @@ func scoreJSON(f scoreFields, beatmapID int32) api.Score {
 	return out
 }
 
-// localScoreJSON renders a bonsai score with its map, and its set when known.
-// Passing scores keep their replay, so has_replay follows passed.
 func (s *Server) localScoreJSON(sc sqlc.Score, bm sqlc.Beatmap, set *sqlc.Beatmapset, u *sqlc.User) api.Score {
 	out := scoreJSON(localFields(sc), bm.ID)
 	out.HasReplay = sc.Passed
@@ -339,15 +322,17 @@ func (s *Server) localScoreJSON(sc sqlc.Score, bm sqlc.Beatmap, set *sqlc.Beatma
 	return out
 }
 
-// statistics reads a user's stats and ranks in mode. Missing rows read as
-// zero. Impersonation users show their Bancho rank and no country rank.
+// isImpersonation reports whether u mirrors a Bancho account rather than
+// being a native bonsai account.
+func isImpersonation(u sqlc.User) bool { return u.BanchoUserID != nil }
+
 func (s *Server) statistics(ctx context.Context, u sqlc.User, mode int16) (api.UserStatistics, error) {
 	st, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: u.ID, Mode: mode})
 	if err != nil && !isNotFound(err) {
 		return api.UserStatistics{}, err
 	}
 	out := statsJSON(st)
-	if u.BanchoUserID != nil {
+	if isImpersonation(u) {
 		out.GlobalRank = positive(st.BanchoRank)
 		return out, nil
 	}
@@ -405,7 +390,7 @@ func (s *Server) userExtended(ctx context.Context, u sqlc.User, mode int16) (api
 		Country:    api.Country{Code: u.Country, Name: countryName(u.Country)},
 		Statistics: stats,
 	}
-	if u.BanchoUserID != nil {
+	if isImpersonation(u) {
 		info := api.ImpersonationInfo{BanchoUserId: *u.BanchoUserID, BanchoRank: stats.GlobalRank}
 		if isVanilla(mode) {
 			synced, err := s.q.GetBanchoUserStats(ctx, sqlc.GetBanchoUserStatsParams{UserID: u.ID, Mode: mode})
@@ -432,13 +417,14 @@ func (s *Server) isOnline(ctx context.Context, userID int32) (bool, error) {
 	return s.now().Sub(sess.LastSeenAt) <= onlineWindow, nil
 }
 
-// weight is a best score's contribution to total pp at 0-based position i.
+// ppWeightDecay is the osu! factor each successive best score's pp is weighted by.
+const ppWeightDecay = 0.95
+
 func weight(pp float64, i int) *api.ScoreWeight {
-	f := math.Pow(0.95, float64(i))
+	f := math.Pow(ppWeightDecay, float64(i))
 	return &api.ScoreWeight{Percentage: 100 * f, Pp: pp * f}
 }
 
-// likePattern matches q anywhere, with ILIKE wildcards in q escaped.
 func likePattern(q string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return "%" + r.Replace(q) + "%"

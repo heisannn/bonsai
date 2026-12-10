@@ -11,7 +11,6 @@ import (
 	api "github.com/heisannn/bonsai/internal/api/web"
 )
 
-// osrReader decodes the .osr layout independently of EncodeOSR.
 type osrReader struct {
 	t *testing.T
 	r *bytes.Reader

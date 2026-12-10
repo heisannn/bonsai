@@ -63,8 +63,6 @@ func (s *Server) GetRankings(c *echo.Context, ruleset api.ModePathParam, kind ap
 	out := api.Rankings{Total: int32(total), Ranking: make([]api.UserStatisticsWithUser, len(users))}
 	for i, r := range users {
 		st := statsJSON(r.UserStat)
-		// The position in this list is the global rank, or the country rank
-		// when filtered by country.
 		pos := offset + int32(i) + 1
 		if country == nil {
 			st.GlobalRank = &pos

@@ -20,10 +20,8 @@ import (
 	"github.com/heisannn/bonsai/internal/httpserver"
 )
 
-// defaultCORSOrigin is the Vite dev server, used when CORS_ORIGINS is unset.
 const defaultCORSOrigin = "http://localhost:5173"
 
-// sessionCleanupInterval is how often expired web sessions are deleted.
 const sessionCleanupInterval = time.Hour
 
 // ProvideServer builds the Server, with registration running in a pool

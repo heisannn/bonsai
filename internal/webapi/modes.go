@@ -2,8 +2,6 @@ package webapi
 
 import api "github.com/heisannn/bonsai/internal/api/web"
 
-// modeEntry ties a (ruleset, variant) pair to the scores.mode / user_stats.mode
-// value bonsai stores. rulesetID is osu!api's ruleset_id.
 type modeEntry struct {
 	ruleset   api.Ruleset
 	variant   api.RulesetVariant
@@ -23,8 +21,6 @@ var modeTable = []modeEntry{
 	{api.Osu, api.Autopilot, 8, 0},
 }
 
-// toMode returns the stored mode for ruleset and variant; a nil variant is
-// vanilla. ok is false for unknown pairs such as taiko autopilot.
 func toMode(ruleset api.Ruleset, variant *api.RulesetVariant) (int16, bool) {
 	v := api.Vanilla
 	if variant != nil {
@@ -38,8 +34,6 @@ func toMode(ruleset api.Ruleset, variant *api.RulesetVariant) (int16, bool) {
 	return 0, false
 }
 
-// modeToRuleset returns the ruleset and osu!api ruleset_id of a stored mode.
-// Unknown modes fall back to osu.
 func modeToRuleset(mode int16) (api.Ruleset, int32) {
 	for _, e := range modeTable {
 		if e.mode == mode {
@@ -49,10 +43,22 @@ func modeToRuleset(mode int16) (api.Ruleset, int32) {
 	return api.Osu, 0
 }
 
-// isVanilla reports whether mode is one of the four non-relax, non-autopilot
-// modes, the only ones synced from Bancho for impersonation users.
-func isVanilla(mode int16) bool { return mode >= 0 && mode <= 3 }
+func modeVariant(mode int16) (api.RulesetVariant, bool) {
+	for _, e := range modeTable {
+		if e.mode == mode {
+			return e.variant, true
+		}
+	}
+	return "", false
+}
 
-// ordersByPP reports whether leaderboards in mode rank by pp (relax,
-// autopilot) rather than score.
-func ordersByPP(mode int16) bool { return mode >= 4 }
+func isVanilla(mode int16) bool {
+	v, ok := modeVariant(mode)
+	return ok && v == api.Vanilla
+}
+
+// ordersByPP reports whether mode ranks by pp; vanilla modes rank by score.
+func ordersByPP(mode int16) bool {
+	v, ok := modeVariant(mode)
+	return ok && v != api.Vanilla
+}

@@ -27,8 +27,6 @@ func (s *Server) GetScore(c *echo.Context, id api.ScorePathParam) error {
 	return c.JSON(http.StatusOK, s.localScoreJSON(row.Score, row.Beatmap, &row.Beatmapset, &row.User))
 }
 
-// visibleScore loads a score whose player the viewer may see. When found is
-// false the 404 has already been written.
 func (s *Server) visibleScore(c *echo.Context, id int64) (row sqlc.GetScoreWithDetailsRow, found bool, err error) {
 	row, err = s.q.GetScoreWithDetails(c.Request().Context(), id)
 	if isNotFound(err) {
@@ -98,7 +96,6 @@ func (s *Server) DownloadScoreReplay(c *echo.Context, id api.ScorePathParam) err
 	return c.Blob(http.StatusOK, "application/x-osu-replay", data)
 }
 
-// clampU16 fits a stored count into the .osr header's uint16 field.
 func clampU16(n int32) uint16 { return uint16(min(max(n, 0), math.MaxUint16)) }
 
 func rulesetName(mode int16) string {
