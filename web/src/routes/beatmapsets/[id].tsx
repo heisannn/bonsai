@@ -1,8 +1,11 @@
 import { Title } from '@solidjs/meta';
 import { useLocation, useParams } from '@solidjs/router';
+import { Button } from '@ui-sdk/solid/button';
 import { Field, FieldLabel } from '@ui-sdk/solid/field';
 import { Input } from '@ui-sdk/solid/input';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs';
+import { Textarea } from '@ui-sdk/solid/textarea';
+import { Toggle, ToggleIcon } from '@ui-sdk/solid/toggle';
 import {
   createEffect,
   createMemo,
@@ -12,18 +15,23 @@ import {
   For,
   Loading,
   onSettled,
+  refresh,
   Show,
   useContext,
 } from 'solid-js';
 import {
   beatmapsetDownloadUrl,
+  createComment,
   getBeatmapScores,
   getBeatmapset,
+  listComments,
+  toggleBeatmapsetFavourite,
 } from '../../api/client';
 import {
   beatmapStatusLabel,
   formatAccuracy,
   formatDate,
+  formatDateTime,
   formatLength,
   formatPP,
   formatScore,
@@ -33,13 +41,17 @@ import type {
   Beatmap,
   BeatmapScoreScope,
   BeatmapsetExtended,
+  CommentBundle,
   RulesetVariant,
   Score,
+  UserCompact,
 } from '../../api/types';
 import { AuthContext } from '../../auth';
 import { Choice } from '../../components/Choice';
 import { LoadError, NotFound, parseId } from '../../components/LoadError';
 import { parseVariant, VariantSelector } from '../../components/ModeSelector';
+import { actionErrorMessage, type Notice, NoticeLine } from '../../components/Notice';
+import { Pager } from '../../components/Pager';
 import { GradeBadge, ModChips } from '../../components/ScoreBits';
 
 function parseMods(value: string): string[] {
@@ -86,7 +98,57 @@ function PreviewPlayer(props: { src: string }) {
   );
 }
 
+function FavouriteButton(props: { set: BeatmapsetExtended }) {
+  const [status, setStatus] = createSignal(() => ({
+    favourite_count: props.set.favourite_count,
+    has_favourited: props.set.has_favourited ?? false,
+  }));
+  const [pending, setPending] = createSignal(false);
+  const [notice, setNotice] = createSignal<Notice>(null);
+
+  const toggle = async (pressed: boolean) => {
+    if (pending()) return;
+    setNotice(null);
+    setPending(true);
+    try {
+      const next = await toggleBeatmapsetFavourite(
+        props.set.id,
+        pressed ? 'favourite' : 'unfavourite',
+      );
+      setStatus(next);
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: `Could not update favourite: ${actionErrorMessage(error)}`,
+      });
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <>
+      <Toggle
+        class="button favourite-button"
+        aria-label="Favourite"
+        pressed={status().has_favourited}
+        disabled={pending()}
+        focusableWhenDisabled
+        onPressedChange={(pressed) => {
+          void toggle(pressed);
+        }}
+      >
+        <ToggleIcon class="heart">♥</ToggleIcon>
+        Favourite
+        <span class="count num">{formatScore(status().favourite_count)}</span>
+      </Toggle>
+      <NoticeLine notice={notice()} />
+    </>
+  );
+}
+
 function SetHeader(props: { set: BeatmapsetExtended }) {
+  const auth = useContext(AuthContext);
   const [coverFailed, setCoverFailed] = createSignal(false);
   return (
     <header class="panel set-header">
@@ -108,7 +170,9 @@ function SetHeader(props: { set: BeatmapsetExtended }) {
         </h1>
         <p class="muted">mapped by {props.set.creator}</p>
         <p class="set-meta num">
-          <span>♥ {formatScore(props.set.favourite_count)} favourites</span>
+          <Show when={!auth.user()}>
+            <span>♥ {formatScore(props.set.favourite_count)} favourites</span>
+          </Show>
           <span>
             Rating{' '}
             {props.set.rating === null ? '—' : props.set.rating.toFixed(2)}
@@ -123,6 +187,9 @@ function SetHeader(props: { set: BeatmapsetExtended }) {
           </a>
           <Show when={props.set.preview_url}>
             {(src) => <PreviewPlayer src={src()} />}
+          </Show>
+          <Show when={auth.user()}>
+            <FavouriteButton set={props.set} />
           </Show>
         </div>
       </div>
@@ -375,6 +442,185 @@ function BeatmapLeaderboard(props: {
   );
 }
 
+const COMMENTS_PER_PAGE = 20;
+
+function CommentList(props: {
+  bundle: CommentBundle;
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  const users = createMemo(
+    () => new Map(props.bundle.users.map((user) => [user.id, user])),
+  );
+  const author = (id: number): UserCompact | undefined => users().get(id);
+  return (
+    <>
+      <Show
+        when={props.bundle.comments.length > 0}
+        fallback={<p class="muted">No comments yet.</p>}
+      >
+        <ul class="comment-list">
+          <For each={props.bundle.comments} keyed={(comment) => comment.id}>
+            {(comment) => (
+              <li class="comment">
+                <Show
+                  when={author(comment().user_id)}
+                  fallback={
+                    <span class="comment-author muted">
+                      Player #{comment().user_id}
+                    </span>
+                  }
+                >
+                  {(user) => (
+                    <a class="comment-author player" href={`/users/${user().id}`}>
+                      <img
+                        class="avatar"
+                        src={user().avatar_url}
+                        alt=""
+                        width="32"
+                        height="32"
+                        loading="lazy"
+                      />
+                      <span class="player-name">{user().username}</span>
+                    </a>
+                  )}
+                </Show>
+                <time class="muted comment-time" datetime={comment().created_at}>
+                  {formatDateTime(comment().created_at)}
+                </time>
+                <p class="comment-message">{comment().message}</p>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={props.page > 1 || props.bundle.has_more}>
+        <Pager
+          page={props.page}
+          totalPages={Math.max(1, Math.ceil(props.bundle.total / COMMENTS_PER_PAGE))}
+          hasNext={props.bundle.has_more}
+          onPage={(page) => props.onPage(page)}
+        />
+      </Show>
+    </>
+  );
+}
+
+function CommentForm(props: { setId: number; onPosted: () => void }) {
+  const [draft, setDraft] = createSignal('');
+  const [notice, setNotice] = createSignal<Notice>(null);
+
+  const post = async () => {
+    setNotice(null);
+    const message = draft().trim();
+    if (!message) {
+      setNotice({ kind: 'error', text: 'Write a comment before posting.' });
+      return;
+    }
+    try {
+      await createComment({
+        commentable_type: 'beatmapset',
+        commentable_id: props.setId,
+        message,
+      });
+      setDraft('');
+      props.onPosted();
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: `Could not post comment: ${actionErrorMessage(error)}`,
+      });
+    }
+  };
+
+  return (
+    <div class="comment-form">
+      <Field name="message">
+        <FieldLabel>Your comment</FieldLabel>
+        <Textarea
+          value={draft()}
+          onValueChange={setDraft}
+          rows={3}
+          maxlength={2000}
+          autoResize
+        />
+      </Field>
+      <NoticeLine notice={notice()} />
+      <div>
+        <Button
+          class="button button-primary"
+          pendingAnnouncement="Posting comment"
+          onClick={post}
+        >
+          Post comment
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Comments(props: { setId: number }) {
+  const auth = useContext(AuthContext);
+  const location = useLocation();
+  const [page, setPage] = createSignal(1);
+  const bundle = createMemo(() =>
+    listComments({
+      commentable_type: 'beatmapset',
+      commentable_id: props.setId,
+      limit: COMMENTS_PER_PAGE,
+      offset: (page() - 1) * COMMENTS_PER_PAGE,
+    }),
+  );
+
+  const onPosted = () => {
+    if (page() === 1) refresh(bundle);
+    else setPage(1);
+  };
+
+  return (
+    <section class="panel comments" aria-labelledby="comments-heading">
+      <h2 id="comments-heading">Comments</h2>
+      <Show
+        when={auth.user()}
+        fallback={
+          <p class="muted hint">
+            <a
+              href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}
+            >
+              Log in
+            </a>{' '}
+            to post a comment.
+          </p>
+        }
+      >
+        {(user) => (
+          <Show
+            when={!user().is_restricted}
+            fallback={
+              <p class="muted hint">Restricted accounts cannot post comments.</p>
+            }
+          >
+            <CommentForm setId={props.setId} onPosted={onPosted} />
+          </Show>
+        )}
+      </Show>
+      <Errored
+        fallback={(error, reset) => (
+          <LoadError what="comments" error={error()} reset={reset} />
+        )}
+      >
+        <Loading fallback={<p class="muted">Loading comments…</p>} on={page()}>
+          <CommentList
+            bundle={bundle()}
+            page={page()}
+            onPage={(next) => setPage(Math.max(1, next))}
+          />
+        </Loading>
+      </Errored>
+    </section>
+  );
+}
+
 function BeatmapsetView(props: { id: number }) {
   const set = createMemo(() => getBeatmapset(props.id));
   const difficulties = createMemo(() =>
@@ -428,6 +674,7 @@ function BeatmapsetView(props: { id: number }) {
           </For>
         </Tabs>
       </Show>
+      <Comments setId={set().id} />
     </>
   );
 }

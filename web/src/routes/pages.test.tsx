@@ -293,7 +293,7 @@ describe('user profile', () => {
       await screen.findByRole('heading', { name: 'cookiezi', level: 1 }),
     ).toBeInTheDocument();
     expect(screen.getByText('South Korea')).toBeInTheDocument();
-    expect(screen.getByText('Online')).toBeInTheDocument();
+    expect(screen.getByTitle('Online now')).toHaveTextContent('Online');
     expect(screen.getByText('Impersonating Bancho')).toBeInTheDocument();
     expect(screen.getByText('#42')).toBeInTheDocument();
     expect(
@@ -358,7 +358,7 @@ describe('user profile', () => {
 
   test('explains missing firsts for impersonated players', async () => {
     const screen = renderAt('/users/@cookiezi');
-    const tabs = await screen.findByRole('tablist', { name: 'Score type' });
+    const tabs = await screen.findByRole('tablist', { name: 'Profile sections' });
     fireEvent.click(within(tabs).getByRole('tab', { name: 'Firsts' }));
     flush();
     expect(
@@ -368,7 +368,7 @@ describe('user profile', () => {
 
   test('recent scores toggle failed plays', async () => {
     const screen = renderAt('/users/@cookiezi');
-    const tabs = await screen.findByRole('tablist', { name: 'Score type' });
+    const tabs = await screen.findByRole('tablist', { name: 'Profile sections' });
     fireEvent.click(within(tabs).getByRole('tab', { name: 'Recent' }));
     flush();
     expect(await screen.findByText('No recent plays.')).toBeInTheDocument();

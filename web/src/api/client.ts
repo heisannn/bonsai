@@ -1,9 +1,17 @@
 import type {
+  AvatarResponse,
   BeatmapExtended,
   BeatmapScoreScope,
   BeatmapScores,
   BeatmapsetExtended,
+  ChangePasswordRequest,
+  CommentableType,
+  CommentBundle,
+  FavouriteAction,
+  FavouriteStatus,
   LoginRequest,
+  MatchesResponse,
+  OnlineUsersResponse,
   RankingType,
   Rankings,
   RegisterRequest,
@@ -16,6 +24,7 @@ import type {
   SearchResult,
   ServerStatus,
   UserExtended,
+  UserRelation,
 } from './types';
 
 const BASE: string = import.meta.env.VITE_API_BASE ?? '';
@@ -75,7 +84,7 @@ async function readError(res: Response): Promise<ApiError> {
 }
 
 async function request<T>(
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   path: string,
   options: { query?: Query; body?: unknown } = {},
 ): Promise<T> {
@@ -91,7 +100,11 @@ async function request<T>(
     };
     init.body = JSON.stringify(options.body);
   }
-  const res = await fetch(buildUrl(path, options.query), init);
+  return send<T>(buildUrl(path, options.query), init);
+}
+
+async function send<T>(url: string, init: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
   if (!res.ok) throw await readError(res);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -213,4 +226,84 @@ export function search(options: {
   limit?: number;
 }): Promise<SearchResult> {
   return request('GET', '/api/v2/search', { query: options });
+}
+
+export function uploadAvatar(file: File): Promise<AvatarResponse> {
+  const form = new FormData();
+  form.append('avatar', file);
+  return send(buildUrl('/api/v2/bonsai/me/avatar'), {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+    body: form,
+  });
+}
+
+export function deleteAvatar(): Promise<void> {
+  return request('DELETE', '/api/v2/bonsai/me/avatar');
+}
+
+export function changePassword(body: ChangePasswordRequest): Promise<void> {
+  return request('PUT', '/api/v2/bonsai/me/password', { body });
+}
+
+export function syncImpersonation(mode?: Ruleset): Promise<UserExtended> {
+  return request('POST', '/api/v2/bonsai/me/impersonation/sync', {
+    query: { mode },
+  });
+}
+
+export function listFriends(): Promise<UserRelation[]> {
+  return request('GET', '/api/v2/friends');
+}
+
+export function addFriend(target_id: number): Promise<UserRelation> {
+  return request('POST', '/api/v2/friends', { body: { target_id } });
+}
+
+export function removeFriend(userId: number): Promise<void> {
+  return request('DELETE', `/api/v2/friends/${seg(userId)}`);
+}
+
+export function getUserFavouriteBeatmapsets(
+  user: string | number,
+  options: { limit?: number; offset?: number } = {},
+): Promise<BeatmapsetExtended[]> {
+  return request('GET', `/api/v2/users/${seg(user)}/beatmapsets/favourite`, {
+    query: options,
+  });
+}
+
+export function toggleBeatmapsetFavourite(
+  id: number,
+  action: FavouriteAction,
+): Promise<FavouriteStatus> {
+  return request('POST', `/api/v2/beatmapsets/${seg(id)}/favourites`, {
+    body: { action },
+  });
+}
+
+export function listComments(options: {
+  commentable_type: CommentableType;
+  commentable_id: number;
+  limit?: number;
+  offset?: number;
+}): Promise<CommentBundle> {
+  return request('GET', '/api/v2/comments', { query: options });
+}
+
+export function createComment(body: {
+  commentable_type: CommentableType;
+  commentable_id: number;
+  message: string;
+}): Promise<CommentBundle> {
+  return request('POST', '/api/v2/comments', { body });
+}
+
+export function listOnlineUsers(): Promise<OnlineUsersResponse> {
+  return request('GET', '/api/v2/bonsai/online');
+}
+
+export function listMatches(): Promise<MatchesResponse> {
+  return request('GET', '/api/v2/bonsai/matches');
 }

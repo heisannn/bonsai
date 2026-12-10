@@ -8,8 +8,16 @@ function ServerStats() {
   return (
     <dl class="stats">
       <div class="stat">
-        <dt>Online now</dt>
+        <dt>
+          <a href="/online">Online now</a>
+        </dt>
         <dd class="num">{formatScore(status().online_users)}</dd>
+      </div>
+      <div class="stat">
+        <dt>
+          <a href="/online?tab=matches">Active matches</a>
+        </dt>
+        <dd class="num">{formatScore(status().active_matches)}</dd>
       </div>
       <div class="stat">
         <dt>Registered players</dt>

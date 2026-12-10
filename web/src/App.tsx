@@ -65,6 +65,9 @@ function AuthControls() {
             />
             <span>{user().username}</span>
           </a>
+          <a class="button button-ghost" href="/settings">
+            Settings
+          </a>
           <Button
             class="button button-ghost"
             pendingAnnouncement="Logging out"
@@ -94,6 +97,7 @@ function AuthControls() {
 
 function Header() {
   const rankings = useMatch(() => '/rankings/*');
+  const online = useMatch(() => '/online');
   return (
     <header class="site-header">
       <div class="header-inner">
@@ -119,6 +123,9 @@ function Header() {
         <nav class="main-nav" aria-label="Main">
           <a href="/rankings" aria-current={rankings() ? 'page' : undefined}>
             Rankings
+          </a>
+          <a href="/online" aria-current={online() ? 'page' : undefined}>
+            Online
           </a>
         </nav>
         <QuickSearch />

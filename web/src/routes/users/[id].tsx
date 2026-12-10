@@ -1,5 +1,6 @@
 import { Title } from '@solidjs/meta';
 import { useParams, useSearchParams } from '@solidjs/router';
+import { Button } from '@ui-sdk/solid/button';
 import { Switch, SwitchThumb } from '@ui-sdk/solid/switch';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs';
 import {
@@ -9,9 +10,18 @@ import {
   For,
   Loading,
   Show,
+  useContext,
 } from 'solid-js';
-import { getUser, getUserScores } from '../../api/client';
 import {
+  addFriend,
+  getUser,
+  getUserFavouriteBeatmapsets,
+  getUserScores,
+  listFriends,
+  removeFriend,
+} from '../../api/client';
+import {
+  beatmapStatusLabel,
   formatAccuracy,
   formatDate,
   formatDateTime,
@@ -26,13 +36,16 @@ import type {
   Score,
   ScoreType,
   UserExtended,
+  UserRelation,
 } from '../../api/types';
+import { AuthContext } from '../../auth';
 import { LoadError, NotFound } from '../../components/LoadError';
 import {
   ModeSelector,
   parseRuleset,
   parseVariant,
 } from '../../components/ModeSelector';
+import { actionErrorMessage, type Notice, NoticeLine } from '../../components/Notice';
 import { Pager } from '../../components/Pager';
 import { GradeBadge, ModChips, SourceBadge } from '../../components/ScoreBits';
 
@@ -195,6 +208,173 @@ function ScoreSection(props: {
   );
 }
 
+const FAVOURITES_PER_PAGE = 20;
+
+function FavouriteList(props: {
+  userId: number;
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  const sets = createMemo(() =>
+    getUserFavouriteBeatmapsets(props.userId, {
+      limit: FAVOURITES_PER_PAGE,
+      offset: (props.page - 1) * FAVOURITES_PER_PAGE,
+    }),
+  );
+  const hasNext = () => sets().length === FAVOURITES_PER_PAGE;
+  return (
+    <>
+      <Show
+        when={sets().length > 0}
+        fallback={<p class="muted">No favourite beatmaps yet.</p>}
+      >
+        <ul class="result-list">
+          <For each={sets()} keyed={(set) => set.id}>
+            {(set) => (
+              <li>
+                <a class="result result-set" href={`/beatmapsets/${set().id}`}>
+                  <img
+                    class="cover"
+                    src={set().covers.list}
+                    alt=""
+                    width="80"
+                    height="56"
+                    loading="lazy"
+                  />
+                  <span class="result-body">
+                    <span class="result-title">
+                      {set().artist} – {set().title}
+                    </span>
+                    <span class="muted">mapped by {set().creator}</span>
+                  </span>
+                  <span class="muted num">
+                    ♥ {formatScore(set().favourite_count)}
+                  </span>
+                  <span class="tag">{beatmapStatusLabel(set().status)}</span>
+                </a>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={props.page > 1 || hasNext()}>
+        <Pager
+          page={props.page}
+          hasNext={hasNext()}
+          onPage={(page) => props.onPage(page)}
+        />
+      </Show>
+    </>
+  );
+}
+
+function FavouriteSection(props: { user: UserExtended }) {
+  const [page, setPage] = createSignal(1);
+  return (
+    <Errored
+      fallback={(error, reset) => (
+        <LoadError what="favourite beatmaps" error={error()} reset={reset} />
+      )}
+    >
+      <Loading
+        fallback={<p class="muted">Loading favourites…</p>}
+        on={page()}
+      >
+        <FavouriteList
+          userId={props.user.id}
+          page={page()}
+          onPage={(next) => setPage(Math.max(1, next))}
+        />
+      </Loading>
+    </Errored>
+  );
+}
+
+function FriendList() {
+  const [relations, setRelations] = createSignal(() => listFriends());
+  const [notice, setNotice] = createSignal<Notice>(null);
+
+  const remove = async (relation: UserRelation) => {
+    setNotice(null);
+    try {
+      await removeFriend(relation.target_id);
+      setRelations((list) =>
+        list.filter((item) => item.target_id !== relation.target_id),
+      );
+      setNotice({
+        kind: 'status',
+        text: `Removed ${relation.target.username} from your friends.`,
+      });
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: `Could not remove ${relation.target.username}: ${actionErrorMessage(error)}`,
+      });
+    }
+  };
+
+  return (
+    <>
+      <NoticeLine notice={notice()} />
+      <Show
+        when={relations().length > 0}
+        fallback={<p class="muted">You have not added any friends yet.</p>}
+      >
+        <ul class="result-list" aria-label="Friends">
+          <For each={relations()} keyed={(relation) => relation.target_id}>
+            {(relation) => (
+              <li class="friend-row">
+                <a class="player" href={`/users/${relation().target.id}`}>
+                  <img
+                    class="avatar"
+                    src={relation().target.avatar_url}
+                    alt=""
+                    width="36"
+                    height="36"
+                    loading="lazy"
+                  />
+                  <span class="player-name">{relation().target.username}</span>
+                </a>
+                <span class="tag">{relation().target.country_code}</span>
+                <span
+                  class={['tag', { 'tag-accent': relation().target.is_online }]}
+                >
+                  {relation().target.is_online ? 'Online' : 'Offline'}
+                </span>
+                <Show when={relation().mutual}>
+                  <span class="tag tag-accent">Mutual</span>
+                </Show>
+                <Button
+                  class="button button-ghost friend-remove"
+                  aria-label={`Remove ${relation().target.username}`}
+                  pendingAnnouncement="Removing friend"
+                  onClick={() => remove(relation())}
+                >
+                  Remove
+                </Button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </>
+  );
+}
+
+function FriendSection() {
+  return (
+    <Errored
+      fallback={(error, reset) => (
+        <LoadError what="your friends" error={error()} reset={reset} />
+      )}
+    >
+      <Loading fallback={<p class="muted">Loading friends…</p>}>
+        <FriendList />
+      </Loading>
+    </Errored>
+  );
+}
+
 function ImpersonationBanner(props: { user: UserExtended }) {
   return (
     <Show when={props.user.bonsai_impersonation}>
@@ -216,6 +396,86 @@ function ImpersonationBanner(props: { user: UserExtended }) {
             Synced {formatDateTime(info().synced_at)}
           </span>
         </div>
+      )}
+    </Show>
+  );
+}
+
+function upsertRelation(
+  relations: readonly UserRelation[],
+  relation: UserRelation,
+): UserRelation[] {
+  return [
+    ...relations.filter((item) => item.target_id !== relation.target_id),
+    relation,
+  ];
+}
+
+function FriendButton(props: { targetId: number }) {
+  const [relations, setRelations] = createSignal(() => listFriends());
+  const [notice, setNotice] = createSignal<Notice>(null);
+  const relation = () =>
+    relations().find((item) => item.target_id === props.targetId);
+
+  const toggle = async () => {
+    setNotice(null);
+    const targetId = props.targetId;
+    try {
+      if (relation()) {
+        await removeFriend(targetId);
+        setRelations((list) => list.filter((item) => item.target_id !== targetId));
+      } else {
+        const added = await addFriend(targetId);
+        setRelations((list) => upsertRelation(list, added));
+      }
+    } catch (error) {
+      setNotice({
+        kind: 'error',
+        text: `Could not update friends: ${actionErrorMessage(error)}`,
+      });
+    }
+  };
+
+  return (
+    <div class="friend-action">
+      <Button
+        class={['button', { 'button-primary': !relation() }]}
+        pendingAnnouncement="Updating friends"
+        onClick={toggle}
+      >
+        {relation() ? 'Remove friend' : 'Add friend'}
+      </Button>
+      <Show when={relation()?.mutual}>
+        <span class="tag tag-accent">Mutual</span>
+      </Show>
+      <NoticeLine notice={notice()} />
+    </div>
+  );
+}
+
+function ProfileActions(props: { user: UserExtended }) {
+  const auth = useContext(AuthContext);
+  return (
+    <Show when={auth.user()}>
+      {(viewer) => (
+        <Show when={viewer().id !== props.user.id}>
+          <Errored
+            fallback={(error, reset) => (
+              <div class="friend-action">
+                <p class="form-error" role="alert">
+                  Could not load friend status: {actionErrorMessage(error())}
+                </p>
+                <Button class="button button-ghost" onClick={reset}>
+                  Retry
+                </Button>
+              </div>
+            )}
+          >
+            <Loading fallback={null}>
+              <FriendButton targetId={props.user.id} />
+            </Loading>
+          </Errored>
+        </Show>
       )}
     </Show>
   );
@@ -246,6 +506,7 @@ function ProfileHeader(props: { user: UserExtended }) {
         </p>
         <ImpersonationBanner user={props.user} />
       </div>
+      <ProfileActions user={props.user} />
     </header>
   );
 }
@@ -300,9 +561,11 @@ function StatisticsPanel(props: { user: UserExtended }) {
 }
 
 function Profile(props: { id: string; mode: Ruleset; variant: RulesetVariant }) {
+  const auth = useContext(AuthContext);
   const user = createMemo(() =>
     getUser(props.id, { mode: props.mode, variant: props.variant }),
   );
+  const isSelf = () => auth.user()?.id === user().id;
   const firstsEmpty = () =>
     user().bonsai_impersonation
       ? 'No first places on bonsai yet. Bancho firsts are not synced for impersonated players.'
@@ -313,9 +576,9 @@ function Profile(props: { id: string; mode: Ruleset; variant: RulesetVariant }) 
       <Title>{`${user().username} · bonsai`}</Title>
       <ProfileHeader user={user()} />
       <StatisticsPanel user={user()} />
-      <section class="panel" aria-label="Scores">
+      <section class="panel" aria-label="Activity">
         <Tabs defaultValue="best" class="tabs">
-          <TabsList aria-label="Score type" class="tabs-list">
+          <TabsList aria-label="Profile sections" class="tabs-list">
             <TabsTab value="best" class="tabs-tab">
               Best
             </TabsTab>
@@ -325,6 +588,14 @@ function Profile(props: { id: string; mode: Ruleset; variant: RulesetVariant }) 
             <TabsTab value="recent" class="tabs-tab">
               Recent
             </TabsTab>
+            <TabsTab value="favourites" class="tabs-tab">
+              Favourites
+            </TabsTab>
+            <Show when={isSelf()}>
+              <TabsTab value="friends" class="tabs-tab">
+                Friends
+              </TabsTab>
+            </Show>
           </TabsList>
           <TabsPanel value="best" class="tabs-panel">
             <ScoreSection
@@ -353,6 +624,14 @@ function Profile(props: { id: string; mode: Ruleset; variant: RulesetVariant }) 
               empty="No recent plays."
             />
           </TabsPanel>
+          <TabsPanel value="favourites" class="tabs-panel">
+            <FavouriteSection user={user()} />
+          </TabsPanel>
+          <Show when={isSelf()}>
+            <TabsPanel value="friends" class="tabs-panel">
+              <FriendSection />
+            </TabsPanel>
+          </Show>
         </Tabs>
       </section>
     </>

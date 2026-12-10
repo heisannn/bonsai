@@ -137,6 +137,7 @@ export interface BeatmapsetExtended extends BeatmapsetCompact {
   favourite_count: number;
   rating: number | null;
   beatmaps: Beatmap[];
+  has_favourited?: boolean;
 }
 
 export interface BeatmapExtended extends Beatmap {
@@ -216,4 +217,72 @@ export interface ServerStatus {
   registered_users: number;
   total_scores: number;
   active_matches: number;
+}
+
+export interface AvatarResponse {
+  avatar_url: string;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+export interface UserRelation {
+  target_id: number;
+  relation_type: 'friend';
+  mutual: boolean;
+  target: UserCompact;
+}
+
+export type FavouriteAction = 'favourite' | 'unfavourite';
+
+export interface FavouriteStatus {
+  favourite_count: number;
+  has_favourited: boolean;
+}
+
+export type CommentableType = 'beatmapset' | 'beatmap' | 'score';
+
+export interface Comment {
+  id: number;
+  user_id: number;
+  commentable_type: CommentableType;
+  commentable_id: number;
+  message: string;
+  created_at: string;
+}
+
+export interface CommentBundle {
+  comments: Comment[];
+  users: UserCompact[];
+  total: number;
+  has_more: boolean;
+}
+
+export interface OnlineUser {
+  user: UserCompact;
+  action: string;
+  info_text: string;
+  mode: Ruleset;
+  map_id: number;
+}
+
+export interface OnlineUsersResponse {
+  users: OnlineUser[];
+  total: number;
+}
+
+export interface MatchSummary {
+  id: number;
+  name: string;
+  in_progress: boolean;
+  map_name: string;
+  host_id: number;
+  host_name: string;
+}
+
+export interface MatchesResponse {
+  matches: MatchSummary[];
+  total: number;
 }

@@ -59,6 +59,12 @@ declare module "virtual:file-routes" {
       $$route?: undefined;
     },
     {
+      path: "/online";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/online"), Extract<"default", keyof typeof import("./src/routes/online")>>>;
+      $$route?: undefined;
+    },
+    {
       path: "/rankings";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/rankings"), Extract<"default", keyof typeof import("./src/routes/rankings")>>>;
@@ -80,6 +86,12 @@ declare module "virtual:file-routes" {
       path: "/search";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/search"), Extract<"default", keyof typeof import("./src/routes/search")>>>;
+      $$route?: undefined;
+    },
+    {
+      path: "/settings";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/settings"), Extract<"default", keyof typeof import("./src/routes/settings")>>>;
       $$route?: undefined;
     },
     {
@@ -118,6 +130,14 @@ declare module "virtual:file-routes" {
       children?: undefined;
     },
     {
+      path: "/online";
+      id: "/online";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/online"), Extract<"default", keyof typeof import("./src/routes/online")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
       path: "/search";
       id: "/search";
       page: true;
@@ -138,6 +158,14 @@ declare module "virtual:file-routes" {
       id: "/register";
       page: true;
       $component: FileRouteLazyRef<Pick<typeof import("./src/routes/register"), Extract<"default", keyof typeof import("./src/routes/register")>>>;
+      $$route?: undefined;
+      children?: undefined;
+    },
+    {
+      path: "/settings";
+      id: "/settings";
+      page: true;
+      $component: FileRouteLazyRef<Pick<typeof import("./src/routes/settings"), Extract<"default", keyof typeof import("./src/routes/settings")>>>;
       $$route?: undefined;
       children?: undefined;
     },
