@@ -21,7 +21,11 @@ func (s *Server) GetBeatmapset(c *echo.Context, id api.BeatmapsetPathParam) erro
 	if err != nil {
 		return err
 	}
-	out, err := s.beatmapsetsExtended(ctx, []sqlc.Beatmapset{set})
+	viewer, err := s.resolveAuth(c)
+	if err != nil {
+		return err
+	}
+	out, err := s.beatmapsetsExtended(ctx, []sqlc.Beatmapset{set}, viewer)
 	if err != nil {
 		return err
 	}

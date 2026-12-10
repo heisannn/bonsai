@@ -29,3 +29,11 @@ SELECT sqlc.embed(bancho_sessions), sqlc.embed(users)
 FROM bancho_sessions JOIN users ON users.id = bancho_sessions.user_id
 WHERE bancho_sessions.last_seen_at >= @since
 ORDER BY bancho_sessions.created_at;
+
+-- name: ListOnlineUsers :many
+SELECT users.* FROM users
+WHERE EXISTS (
+    SELECT 1 FROM bancho_sessions
+    WHERE bancho_sessions.user_id = users.id AND bancho_sessions.last_seen_at > @since
+)
+ORDER BY users.id ASC;

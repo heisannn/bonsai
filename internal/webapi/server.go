@@ -40,6 +40,11 @@ type Server struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	authRate middleware.RateLimiterMemoryStoreConfig
+
+	// official syncs impersonation accounts; nil disables syncing.
+	official *ppy.Client
+	// bancho reads live online users and matches; nil falls back to the database.
+	bancho banchoStateFetcher
 }
 
 var _ api.ServerInterface = (*Server)(nil)
@@ -133,7 +138,11 @@ func canSee(viewer *sqlc.User, u sqlc.User) bool {
 	if viewer == nil {
 		return false
 	}
-	return viewer.ID == u.ID || auth.Privileges(viewer.Privileges)&(auth.PrivModerator|auth.PrivAdmin|auth.PrivOwner) != 0
+	return viewer.ID == u.ID || isStaff(*viewer)
+}
+
+func isStaff(u sqlc.User) bool {
+	return auth.Privileges(u.Privileges)&(auth.PrivModerator|auth.PrivAdmin|auth.PrivOwner) != 0
 }
 
 func (s *Server) userCompact(u sqlc.User) api.UserCompact {
@@ -186,7 +195,9 @@ func (s *Server) beatmapsetCompact(set sqlc.Beatmapset) api.BeatmapsetCompact {
 	}
 }
 
-func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset) ([]api.BeatmapsetExtended, error) {
+// beatmapsetsExtended expands sets with their beatmaps, favourite counts and
+// ratings; has_favourited is set only when there is a viewer.
+func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset, viewer *sqlc.User) ([]api.BeatmapsetExtended, error) {
 	ids := make([]int32, len(sets))
 	for i, set := range sets {
 		ids[i] = set.ID
@@ -215,6 +226,17 @@ func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset
 	for _, r := range ratings {
 		ratingBySet[r.SetID] = r.AvgRating
 	}
+	var favourited map[int32]bool
+	if viewer != nil {
+		mine, err := s.q.ListFavouritedSetIDsIn(ctx, sqlc.ListFavouritedSetIDsInParams{UserID: viewer.ID, SetIds: ids})
+		if err != nil {
+			return nil, err
+		}
+		favourited = make(map[int32]bool, len(mine))
+		for _, id := range mine {
+			favourited[id] = true
+		}
+	}
 	out := make([]api.BeatmapsetExtended, len(sets))
 	for i, set := range sets {
 		c := s.beatmapsetCompact(set)
@@ -229,6 +251,10 @@ func (s *Server) beatmapsetsExtended(ctx context.Context, sets []sqlc.Beatmapset
 		}
 		if r, ok := ratingBySet[set.ID]; ok {
 			out[i].Rating = &r
+		}
+		if favourited != nil {
+			fav := favourited[set.ID]
+			out[i].HasFavourited = &fav
 		}
 	}
 	return out, nil

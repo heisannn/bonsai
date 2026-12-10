@@ -40,6 +40,9 @@ type fakeDB struct {
 	banchoStats map[[2]int32]sqlc.BanchoUserStat
 	banchoBest  []sqlc.BanchoBestScore
 	friends     map[int32][]int32
+	favourites  [][2]int32 // (user, set), oldest first
+	comments    []sqlc.Comment
+	online      []int32 // users with a recent bancho session
 	calls       map[string]int
 	createUser  func(sqlc.CreateUserParams) error
 }
@@ -172,7 +175,12 @@ func (f *fakeDB) GetCountryRank(_ context.Context, p sqlc.GetCountryRankParams) 
 	return f.rank(p.UserID, p.Mode, true), nil
 }
 
-func (f *fakeDB) GetLatestSessionByUser(context.Context, int32) (sqlc.BanchoSession, error) {
+func (f *fakeDB) GetLatestSessionByUser(_ context.Context, userID int32) (sqlc.BanchoSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.online, userID) {
+		return sqlc.BanchoSession{UserID: userID, LastSeenAt: time.Now()}, nil
+	}
 	return sqlc.BanchoSession{}, pgx.ErrNoRows
 }
 
@@ -297,7 +305,7 @@ func (f *fakeDB) CountFavouritesBySetIDs(_ context.Context, ids []int32) ([]sqlc
 	f.count("CountFavouritesBySetIDs")
 	out := make([]sqlc.CountFavouritesBySetIDsRow, len(ids))
 	for i, id := range ids {
-		out[i] = sqlc.CountFavouritesBySetIDsRow{SetID: id, Favourites: 7}
+		out[i] = sqlc.CountFavouritesBySetIDsRow{SetID: id, Favourites: 7 + f.favouriteCount(id)}
 	}
 	return out, nil
 }

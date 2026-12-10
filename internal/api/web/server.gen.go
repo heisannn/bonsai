@@ -34,6 +34,45 @@ func (e BeatmapScoreScope) Valid() bool {
 	}
 }
 
+// Defines values for CommentableType.
+const (
+	CommentableTypeBeatmap    CommentableType = "beatmap"
+	CommentableTypeBeatmapset CommentableType = "beatmapset"
+	CommentableTypeScore      CommentableType = "score"
+)
+
+// Valid indicates whether the value is a known member of the CommentableType enum.
+func (e CommentableType) Valid() bool {
+	switch e {
+	case CommentableTypeBeatmap:
+		return true
+	case CommentableTypeBeatmapset:
+		return true
+	case CommentableTypeScore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FavouriteAction.
+const (
+	Favourite   FavouriteAction = "favourite"
+	Unfavourite FavouriteAction = "unfavourite"
+)
+
+// Valid indicates whether the value is a known member of the FavouriteAction enum.
+func (e FavouriteAction) Valid() bool {
+	switch e {
+	case Favourite:
+		return true
+	case Unfavourite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RankingType.
 const (
 	RankingTypePerformance RankingType = "performance"
@@ -138,23 +177,49 @@ func (e ScoreType) Valid() bool {
 
 // Defines values for SearchMode.
 const (
-	All        SearchMode = "all"
-	Beatmapset SearchMode = "beatmapset"
-	User       SearchMode = "user"
+	SearchModeAll        SearchMode = "all"
+	SearchModeBeatmapset SearchMode = "beatmapset"
+	SearchModeUser       SearchMode = "user"
 )
 
 // Valid indicates whether the value is a known member of the SearchMode enum.
 func (e SearchMode) Valid() bool {
 	switch e {
-	case All:
+	case SearchModeAll:
 		return true
-	case Beatmapset:
+	case SearchModeBeatmapset:
 		return true
-	case User:
+	case SearchModeUser:
 		return true
 	default:
 		return false
 	}
+}
+
+// Defines values for UserRelationRelationType.
+const (
+	Friend UserRelationRelationType = "friend"
+)
+
+// Valid indicates whether the value is a known member of the UserRelationRelationType enum.
+func (e UserRelationRelationType) Valid() bool {
+	switch e {
+	case Friend:
+		return true
+	default:
+		return false
+	}
+}
+
+// AddFriendRequest defines model for AddFriendRequest.
+type AddFriendRequest struct {
+	TargetId int32 `json:"target_id"`
+}
+
+// AvatarResponse defines model for AvatarResponse.
+type AvatarResponse struct {
+	// AvatarUrl Example: https://a.example.com/3
+	AvatarUrl string `json:"avatar_url"`
 }
 
 // Beatmap defines model for Beatmap.
@@ -303,7 +368,10 @@ type BeatmapsetExtended struct {
 	Covers         BeatmapCovers `json:"covers"`
 	Creator        string        `json:"creator"`
 	FavouriteCount int32         `json:"favourite_count"`
-	HasVideo       bool          `json:"has_video"`
+
+	// HasFavourited bonsai 拡張。ログイン中ユーザーがお気に入り登録しているか（未ログインのときは省略）
+	HasFavourited *bool `json:"has_favourited,omitempty"`
+	HasVideo      bool  `json:"has_video"`
 
 	// Id Example: 39804
 	Id          int32     `json:"id"`
@@ -324,6 +392,45 @@ type BeatmapsetSearchResult struct {
 	Total int32 `json:"total"`
 }
 
+// ChangePasswordRequest defines model for ChangePasswordRequest.
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// Comment defines model for Comment.
+type Comment struct {
+	CommentableId int64 `json:"commentable_id"`
+
+	// CommentableType コメントの対象の種類
+	//
+	// Example: beatmapset
+	CommentableType CommentableType `json:"commentable_type"`
+	CreatedAt       time.Time       `json:"created_at"`
+	Id              int64           `json:"id"`
+	Message         string          `json:"message"`
+	UserId          int32           `json:"user_id"`
+}
+
+// CommentBundle defines model for CommentBundle.
+type CommentBundle struct {
+	Comments []Comment `json:"comments"`
+
+	// HasMore `offset + limit` より後ろにまだコメントがあるか
+	HasMore bool `json:"has_more"`
+
+	// Total 対象へのコメントの総数
+	Total int32 `json:"total"`
+
+	// Users `comments` の投稿者（重複なし）
+	Users []UserCompact `json:"users"`
+}
+
+// CommentableType コメントの対象の種類
+//
+// Example: beatmapset
+type CommentableType string
+
 // Country defines model for Country.
 type Country struct {
 	// Code ISO 3166-1 alpha-2
@@ -335,10 +442,40 @@ type Country struct {
 	Name string `json:"name"`
 }
 
+// CreateCommentRequest defines model for CreateCommentRequest.
+type CreateCommentRequest struct {
+	CommentableId int64 `json:"commentable_id"`
+
+	// CommentableType コメントの対象の種類
+	//
+	// Example: beatmapset
+	CommentableType CommentableType `json:"commentable_type"`
+	Message         string          `json:"message"`
+}
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	// Error Example: not found
 	Error string `json:"error"`
+}
+
+// FavouriteAction お気に入りの操作
+//
+// Example: favourite
+type FavouriteAction string
+
+// FavouriteRequest defines model for FavouriteRequest.
+type FavouriteRequest struct {
+	// Action お気に入りの操作
+	//
+	// Example: favourite
+	Action FavouriteAction `json:"action"`
+}
+
+// FavouriteStatus defines model for FavouriteStatus.
+type FavouriteStatus struct {
+	FavouriteCount int32 `json:"favourite_count"`
+	HasFavourited  bool  `json:"has_favourited"`
 }
 
 // GradeCounts defines model for GradeCounts.
@@ -367,11 +504,53 @@ type LoginRequest struct {
 	Username string `json:"username"`
 }
 
+// MatchSummary defines model for MatchSummary.
+type MatchSummary struct {
+	HostId     int32  `json:"host_id"`
+	HostName   string `json:"host_name"`
+	Id         int32  `json:"id"`
+	InProgress bool   `json:"in_progress"`
+	MapName    string `json:"map_name"`
+	Name       string `json:"name"`
+}
+
+// MatchesResponse defines model for MatchesResponse.
+type MatchesResponse struct {
+	Matches []MatchSummary `json:"matches"`
+	Total   int32          `json:"total"`
+}
+
 // Mod defines model for Mod.
 type Mod struct {
 	// Acronym Example: HD
 	Acronym  string          `json:"acronym"`
 	Settings *map[string]any `json:"settings,omitempty"`
+}
+
+// OnlineUser defines model for OnlineUser.
+type OnlineUser struct {
+	// Action Bancho のステータス（`idle`・`playing` など）
+	//
+	// Example: playing
+	Action string `json:"action"`
+
+	// InfoText ステータスの補足（プレイ中の譜面名など）
+	InfoText string `json:"info_text"`
+
+	// MapId 対象の譜面 ID（なければ 0）
+	MapId int32 `json:"map_id"`
+
+	// Mode ゲームモード（osu!api v2 の Ruleset）
+	//
+	// Example: osu
+	Mode Ruleset     `json:"mode"`
+	User UserCompact `json:"user"`
+}
+
+// OnlineUsersResponse defines model for OnlineUsersResponse.
+type OnlineUsersResponse struct {
+	Total int32        `json:"total"`
+	Users []OnlineUser `json:"users"`
 }
 
 // RankingType ランキングの種類
@@ -554,6 +733,18 @@ type UserExtended struct {
 	Username string `json:"username"`
 }
 
+// UserRelation defines model for UserRelation.
+type UserRelation struct {
+	// Mutual 相手もこちらをフレンドに追加しているか
+	Mutual       bool                     `json:"mutual"`
+	RelationType UserRelationRelationType `json:"relation_type"`
+	Target       UserCompact              `json:"target"`
+	TargetId     int32                    `json:"target_id"`
+}
+
+// UserRelationRelationType defines model for UserRelation.RelationType.
+type UserRelationRelationType string
+
 // UserSearchResult defines model for UserSearchResult.
 type UserSearchResult struct {
 	Data []UserCompact `json:"data"`
@@ -612,6 +803,9 @@ type BeatmapsetPathParam = int32
 // CountryQueryParam defines model for CountryQueryParam.
 type CountryQueryParam = string
 
+// FriendUserPathParam defines model for FriendUserPathParam.
+type FriendUserPathParam = int32
+
 // LimitParam defines model for LimitParam.
 type LimitParam = int32
 
@@ -651,6 +845,12 @@ type BadRequest = ErrorResponse
 // NotFound defines model for NotFound.
 type NotFound = ErrorResponse
 
+// PayloadTooLarge defines model for PayloadTooLarge.
+type PayloadTooLarge = ErrorResponse
+
+// ServiceUnavailable defines model for ServiceUnavailable.
+type ServiceUnavailable = ErrorResponse
+
 // TooManyRequests defines model for TooManyRequests.
 type TooManyRequests = ErrorResponse
 
@@ -672,6 +872,28 @@ type GetBeatmapScoresParams struct {
 	Country *CountryQueryParam `form:"country,omitempty" json:"country,omitempty"`
 	Type    *BeatmapScoreScope `form:"type,omitempty" json:"type,omitempty"`
 	Limit   *LimitParam        `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset 10000 を超える値は 10000 として扱います。
+	Offset *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
+// UploadAvatarMultipartBody defines body for UploadAvatar for multipart/form-data ContentType.
+type UploadAvatarMultipartBody struct {
+	// Avatar アバター画像
+	Avatar openapi_types.File `json:"avatar"`
+}
+
+// SyncImpersonationParams defines parameters for SyncImpersonation.
+type SyncImpersonationParams struct {
+	// Mode 省略時は `osu`。譜面のリーダーボードでは譜面のモード
+	Mode *ModeQueryParam `form:"mode,omitempty" json:"mode,omitempty"`
+}
+
+// ListCommentsParams defines parameters for ListComments.
+type ListCommentsParams struct {
+	CommentableType CommentableType `form:"commentable_type" json:"commentable_type"`
+	CommentableId   int64           `form:"commentable_id" json:"commentable_id"`
+	Limit           *LimitParam     `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Offset 10000 を超える値は 10000 として扱います。
 	Offset *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
@@ -716,6 +938,14 @@ type GetUserParams struct {
 	Variant *VariantParam `form:"variant,omitempty" json:"variant,omitempty"`
 }
 
+// GetUserFavouriteBeatmapsetsParams defines parameters for GetUserFavouriteBeatmapsets.
+type GetUserFavouriteBeatmapsetsParams struct {
+	Limit *LimitParam `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Offset 10000 を超える値は 10000 として扱います。
+	Offset *OffsetParam `form:"offset,omitempty" json:"offset,omitempty"`
+}
+
 // GetUserScoresParams defines parameters for GetUserScores.
 type GetUserScoresParams struct {
 	// Mode 省略時は `osu`。譜面のリーダーボードでは譜面のモード
@@ -738,11 +968,26 @@ type GetUserByModeParams struct {
 	Variant *VariantParam `form:"variant,omitempty" json:"variant,omitempty"`
 }
 
+// ToggleBeatmapsetFavouriteJSONRequestBody defines body for ToggleBeatmapsetFavourite for application/json ContentType.
+type ToggleBeatmapsetFavouriteJSONRequestBody = FavouriteRequest
+
 // LoginWebAccountJSONRequestBody defines body for LoginWebAccount for application/json ContentType.
 type LoginWebAccountJSONRequestBody = LoginRequest
 
 // RegisterWebAccountJSONRequestBody defines body for RegisterWebAccount for application/json ContentType.
 type RegisterWebAccountJSONRequestBody = RegisterRequest
+
+// UploadAvatarMultipartRequestBody defines body for UploadAvatar for multipart/form-data ContentType.
+type UploadAvatarMultipartRequestBody UploadAvatarMultipartBody
+
+// ChangePasswordJSONRequestBody defines body for ChangePassword for application/json ContentType.
+type ChangePasswordJSONRequestBody = ChangePasswordRequest
+
+// CreateCommentJSONRequestBody defines body for CreateComment for application/json ContentType.
+type CreateCommentJSONRequestBody = CreateCommentRequest
+
+// AddFriendJSONRequestBody defines body for AddFriend for application/json ContentType.
+type AddFriendJSONRequestBody = AddFriendRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -755,6 +1000,9 @@ type ServerInterface interface {
 	// GetBeatmapset 譜面セットを取得する
 	// (GET /api/v2/beatmapsets/{beatmapset})
 	GetBeatmapset(ctx *echo.Context, beatmapset BeatmapsetPathParam) error
+	// ToggleBeatmapsetFavourite 譜面セットをお気に入りに追加する / 外す
+	// (POST /api/v2/beatmapsets/{beatmapset}/favourites)
+	ToggleBeatmapsetFavourite(ctx *echo.Context, beatmapset BeatmapsetPathParam) error
 	// LoginWebAccount ログインする
 	// (POST /api/v2/bonsai/auth/login)
 	LoginWebAccount(ctx *echo.Context) error
@@ -764,9 +1012,42 @@ type ServerInterface interface {
 	// RegisterWebAccount Web アカウントを登録する
 	// (POST /api/v2/bonsai/auth/register)
 	RegisterWebAccount(ctx *echo.Context) error
+	// ListMatches マルチプレイのロビー一覧を取得する
+	// (GET /api/v2/bonsai/matches)
+	ListMatches(ctx *echo.Context) error
+	// DeleteAvatar アバターを削除してデフォルトに戻す
+	// (DELETE /api/v2/bonsai/me/avatar)
+	DeleteAvatar(ctx *echo.Context) error
+	// UploadAvatar アバターを変更する
+	// (PUT /api/v2/bonsai/me/avatar)
+	UploadAvatar(ctx *echo.Context) error
+	// SyncImpersonation 紐づいた Bancho アカウントの統計を今すぐ同期する
+	// (POST /api/v2/bonsai/me/impersonation/sync)
+	SyncImpersonation(ctx *echo.Context, params SyncImpersonationParams) error
+	// ChangePassword パスワードを変更する
+	// (PUT /api/v2/bonsai/me/password)
+	ChangePassword(ctx *echo.Context) error
+	// ListOnlineUsers オンラインのプレイヤー一覧を取得する
+	// (GET /api/v2/bonsai/online)
+	ListOnlineUsers(ctx *echo.Context) error
 	// GetServerStatus サーバーの統計を取得する
 	// (GET /api/v2/bonsai/status)
 	GetServerStatus(ctx *echo.Context) error
+	// ListComments コメント一覧を取得する
+	// (GET /api/v2/comments)
+	ListComments(ctx *echo.Context, params ListCommentsParams) error
+	// CreateComment コメントを投稿する
+	// (POST /api/v2/comments)
+	CreateComment(ctx *echo.Context) error
+	// ListFriends フレンド一覧を取得する
+	// (GET /api/v2/friends)
+	ListFriends(ctx *echo.Context) error
+	// AddFriend フレンドに追加する
+	// (POST /api/v2/friends)
+	AddFriend(ctx *echo.Context) error
+	// RemoveFriend フレンドから外す
+	// (DELETE /api/v2/friends/{user})
+	RemoveFriend(ctx *echo.Context, user FriendUserPathParam) error
 	// GetCurrentUser ログイン中のユーザーを取得する
 	// (GET /api/v2/me)
 	GetCurrentUser(ctx *echo.Context, params GetCurrentUserParams) error
@@ -788,6 +1069,9 @@ type ServerInterface interface {
 	// GetUser ユーザーを取得する
 	// (GET /api/v2/users/{user})
 	GetUser(ctx *echo.Context, user UserPathParam, params GetUserParams) error
+	// GetUserFavouriteBeatmapsets ユーザーがお気に入り登録した譜面セットを取得する
+	// (GET /api/v2/users/{user}/beatmapsets/favourite)
+	GetUserFavouriteBeatmapsets(ctx *echo.Context, user UserPathParam, params GetUserFavouriteBeatmapsetsParams) error
 	// GetUserScores ユーザーのスコア一覧を取得する
 	// (GET /api/v2/users/{user}/scores/{type})
 	GetUserScores(ctx *echo.Context, user UserPathParam, pType ScoreType, params GetUserScoresParams) error
@@ -900,6 +1184,22 @@ func (w *ServerInterfaceWrapper) GetBeatmapset(ctx *echo.Context) error {
 	return err
 }
 
+// ToggleBeatmapsetFavourite converts echo context to params.
+func (w *ServerInterfaceWrapper) ToggleBeatmapsetFavourite(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "beatmapset" -------------
+	var beatmapset BeatmapsetPathParam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "beatmapset", ctx.Param("beatmapset"), &beatmapset, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int32", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter beatmapset: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ToggleBeatmapsetFavourite(ctx, beatmapset)
+	return err
+}
+
 // LoginWebAccount converts echo context to params.
 func (w *ServerInterfaceWrapper) LoginWebAccount(ctx *echo.Context) error {
 	var err error
@@ -927,12 +1227,157 @@ func (w *ServerInterfaceWrapper) RegisterWebAccount(ctx *echo.Context) error {
 	return err
 }
 
+// ListMatches converts echo context to params.
+func (w *ServerInterfaceWrapper) ListMatches(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListMatches(ctx)
+	return err
+}
+
+// DeleteAvatar converts echo context to params.
+func (w *ServerInterfaceWrapper) DeleteAvatar(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.DeleteAvatar(ctx)
+	return err
+}
+
+// UploadAvatar converts echo context to params.
+func (w *ServerInterfaceWrapper) UploadAvatar(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UploadAvatar(ctx)
+	return err
+}
+
+// SyncImpersonation converts echo context to params.
+func (w *ServerInterfaceWrapper) SyncImpersonation(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SyncImpersonationParams
+	// ------------- Optional query parameter "mode" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "mode", ctx.QueryParams(), &params.Mode, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter mode: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SyncImpersonation(ctx, params)
+	return err
+}
+
+// ChangePassword converts echo context to params.
+func (w *ServerInterfaceWrapper) ChangePassword(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ChangePassword(ctx)
+	return err
+}
+
+// ListOnlineUsers converts echo context to params.
+func (w *ServerInterfaceWrapper) ListOnlineUsers(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListOnlineUsers(ctx)
+	return err
+}
+
 // GetServerStatus converts echo context to params.
 func (w *ServerInterfaceWrapper) GetServerStatus(ctx *echo.Context) error {
 	var err error
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.GetServerStatus(ctx)
+	return err
+}
+
+// ListComments converts echo context to params.
+func (w *ServerInterfaceWrapper) ListComments(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCommentsParams
+	// ------------- Required query parameter "commentable_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "commentable_type", ctx.QueryParams(), &params.CommentableType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter commentable_type: %s", err))
+	}
+
+	// ------------- Required query parameter "commentable_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "commentable_id", ctx.QueryParams(), &params.CommentableId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter commentable_id: %s", err))
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", ctx.QueryParams(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter offset: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListComments(ctx, params)
+	return err
+}
+
+// CreateComment converts echo context to params.
+func (w *ServerInterfaceWrapper) CreateComment(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CreateComment(ctx)
+	return err
+}
+
+// ListFriends converts echo context to params.
+func (w *ServerInterfaceWrapper) ListFriends(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListFriends(ctx)
+	return err
+}
+
+// AddFriend converts echo context to params.
+func (w *ServerInterfaceWrapper) AddFriend(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.AddFriend(ctx)
+	return err
+}
+
+// RemoveFriend converts echo context to params.
+func (w *ServerInterfaceWrapper) RemoveFriend(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "user" -------------
+	var user FriendUserPathParam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", ctx.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int32", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter user: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.RemoveFriend(ctx, user)
 	return err
 }
 
@@ -1122,6 +1567,38 @@ func (w *ServerInterfaceWrapper) GetUser(ctx *echo.Context) error {
 	return err
 }
 
+// GetUserFavouriteBeatmapsets converts echo context to params.
+func (w *ServerInterfaceWrapper) GetUserFavouriteBeatmapsets(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "user" -------------
+	var user UserPathParam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "user", ctx.Param("user"), &user, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter user: %s", err))
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetUserFavouriteBeatmapsetsParams
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", ctx.QueryParams(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter offset: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetUserFavouriteBeatmapsets(ctx, user, params)
+	return err
+}
+
 // GetUserScores converts echo context to params.
 func (w *ServerInterfaceWrapper) GetUserScores(ctx *echo.Context) error {
 	var err error
@@ -1266,10 +1743,22 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/api/v2/beatmaps/:beatmap", wrapper.GetBeatmap, options.OperationMiddlewares["getBeatmap"]...)
 	router.GET(options.BaseURL+"/api/v2/beatmaps/:beatmap/scores", wrapper.GetBeatmapScores, options.OperationMiddlewares["getBeatmapScores"]...)
 	router.GET(options.BaseURL+"/api/v2/beatmapsets/:beatmapset", wrapper.GetBeatmapset, options.OperationMiddlewares["getBeatmapset"]...)
+	router.POST(options.BaseURL+"/api/v2/beatmapsets/:beatmapset/favourites", wrapper.ToggleBeatmapsetFavourite, options.OperationMiddlewares["toggleBeatmapsetFavourite"]...)
 	router.POST(options.BaseURL+"/api/v2/bonsai/auth/login", wrapper.LoginWebAccount, options.OperationMiddlewares["loginWebAccount"]...)
 	router.POST(options.BaseURL+"/api/v2/bonsai/auth/logout", wrapper.LogoutWebAccount, options.OperationMiddlewares["logoutWebAccount"]...)
 	router.POST(options.BaseURL+"/api/v2/bonsai/auth/register", wrapper.RegisterWebAccount, options.OperationMiddlewares["registerWebAccount"]...)
+	router.GET(options.BaseURL+"/api/v2/bonsai/matches", wrapper.ListMatches, options.OperationMiddlewares["listMatches"]...)
+	router.DELETE(options.BaseURL+"/api/v2/bonsai/me/avatar", wrapper.DeleteAvatar, options.OperationMiddlewares["deleteAvatar"]...)
+	router.PUT(options.BaseURL+"/api/v2/bonsai/me/avatar", wrapper.UploadAvatar, options.OperationMiddlewares["uploadAvatar"]...)
+	router.POST(options.BaseURL+"/api/v2/bonsai/me/impersonation/sync", wrapper.SyncImpersonation, options.OperationMiddlewares["syncImpersonation"]...)
+	router.PUT(options.BaseURL+"/api/v2/bonsai/me/password", wrapper.ChangePassword, options.OperationMiddlewares["changePassword"]...)
+	router.GET(options.BaseURL+"/api/v2/bonsai/online", wrapper.ListOnlineUsers, options.OperationMiddlewares["listOnlineUsers"]...)
 	router.GET(options.BaseURL+"/api/v2/bonsai/status", wrapper.GetServerStatus, options.OperationMiddlewares["getServerStatus"]...)
+	router.GET(options.BaseURL+"/api/v2/comments", wrapper.ListComments, options.OperationMiddlewares["listComments"]...)
+	router.POST(options.BaseURL+"/api/v2/comments", wrapper.CreateComment, options.OperationMiddlewares["createComment"]...)
+	router.GET(options.BaseURL+"/api/v2/friends", wrapper.ListFriends, options.OperationMiddlewares["listFriends"]...)
+	router.POST(options.BaseURL+"/api/v2/friends", wrapper.AddFriend, options.OperationMiddlewares["addFriend"]...)
+	router.DELETE(options.BaseURL+"/api/v2/friends/:user", wrapper.RemoveFriend, options.OperationMiddlewares["removeFriend"]...)
 	router.GET(options.BaseURL+"/api/v2/me", wrapper.GetCurrentUser, options.OperationMiddlewares["getCurrentUser"]...)
 	router.GET(options.BaseURL+"/api/v2/me/:mode", wrapper.GetCurrentUserByMode, options.OperationMiddlewares["getCurrentUserByMode"]...)
 	router.GET(options.BaseURL+"/api/v2/rankings/:mode/:type", wrapper.GetRankings, options.OperationMiddlewares["getRankings"]...)
@@ -1277,6 +1766,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/api/v2/scores/:score/download", wrapper.DownloadScoreReplay, options.OperationMiddlewares["downloadScoreReplay"]...)
 	router.GET(options.BaseURL+"/api/v2/search", wrapper.Search, options.OperationMiddlewares["search"]...)
 	router.GET(options.BaseURL+"/api/v2/users/:user", wrapper.GetUser, options.OperationMiddlewares["getUser"]...)
+	router.GET(options.BaseURL+"/api/v2/users/:user/beatmapsets/favourite", wrapper.GetUserFavouriteBeatmapsets, options.OperationMiddlewares["getUserFavouriteBeatmapsets"]...)
 	router.GET(options.BaseURL+"/api/v2/users/:user/scores/:type", wrapper.GetUserScores, options.OperationMiddlewares["getUserScores"]...)
 	router.GET(options.BaseURL+"/api/v2/users/:user/:mode", wrapper.GetUserByMode, options.OperationMiddlewares["getUserByMode"]...)
 

@@ -182,6 +182,47 @@ func (q *Queries) ListOnlineSessions(ctx context.Context, since time.Time) ([]Li
 	return items, nil
 }
 
+const listOnlineUsers = `-- name: ListOnlineUsers :many
+SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id FROM users
+WHERE EXISTS (
+    SELECT 1 FROM bancho_sessions
+    WHERE bancho_sessions.user_id = users.id AND bancho_sessions.last_seen_at > $1
+)
+ORDER BY users.id ASC
+`
+
+func (q *Queries) ListOnlineUsers(ctx context.Context, since time.Time) ([]User, error) {
+	rows, err := q.db.Query(ctx, listOnlineUsers, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []User{}
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.SafeName,
+			&i.Email,
+			&i.PwBcrypt,
+			&i.Privileges,
+			&i.Country,
+			&i.SilenceEnd,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.BanchoUserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const touchSession = `-- name: TouchSession :execrows
 UPDATE bancho_sessions SET last_seen_at = now() WHERE token = $1
 `

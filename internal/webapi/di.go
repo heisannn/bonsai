@@ -18,6 +18,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/httpserver"
+	"github.com/heisannn/bonsai/internal/ppy"
 )
 
 const defaultCORSOrigin = "http://localhost:5173"
@@ -46,7 +47,14 @@ func ProvideServer(i do.Injector) (*Server, error) {
 		}
 		return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return fn(sqlc.New(tx)) })
 	}
-	return NewServer(q, tx, cfg, logger), nil
+	srv := NewServer(q, tx, cfg, logger)
+	if srv.official, err = do.Invoke[*ppy.Client](i); err != nil {
+		logger.Warn("osu! API client unavailable; impersonation sync disabled", "err", err)
+	}
+	if cfg.BanchoInternalURL != "" {
+		srv.bancho = newHTTPBanchoState(cfg.BanchoInternalURL)
+	}
+	return srv, nil
 }
 
 // SessionJanitor deletes expired web sessions in the background until Shutdown.
@@ -144,6 +152,15 @@ func Register(e *echo.Echo, srv *Server) {
 			"registerWebAccount": {limit, origin, requireJSON},
 			"loginWebAccount":    {limit, origin, requireJSON},
 			"logoutWebAccount":   {origin},
+
+			"uploadAvatar":              {origin},
+			"deleteAvatar":              {origin},
+			"changePassword":            {limit, origin, requireJSON},
+			"syncImpersonation":         {limit, origin},
+			"addFriend":                 {origin, requireJSON},
+			"removeFriend":              {origin},
+			"toggleBeatmapsetFavourite": {origin, requireJSON},
+			"createComment":             {limit, origin, requireJSON},
 		},
 	})
 }

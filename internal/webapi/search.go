@@ -12,7 +12,7 @@ import (
 
 // Search handles GET /api/v2/search.
 func (s *Server) Search(c *echo.Context, params api.SearchParams) error {
-	mode := api.All
+	mode := api.SearchModeAll
 	if params.Mode != nil {
 		mode = *params.Mode
 	}
@@ -28,7 +28,7 @@ func (s *Server) Search(c *echo.Context, params api.SearchParams) error {
 	ctx := c.Request().Context()
 
 	var out api.SearchResult
-	if mode == api.All || mode == api.User {
+	if mode == api.SearchModeAll || mode == api.SearchModeUser {
 		users, err := s.q.SearchUsers(ctx, sqlc.SearchUsersParams{Pattern: pattern, MaxRows: limit})
 		if err != nil {
 			return err
@@ -39,12 +39,16 @@ func (s *Server) Search(c *echo.Context, params api.SearchParams) error {
 		}
 		out.User = &res
 	}
-	if mode == api.All || mode == api.Beatmapset {
+	if mode == api.SearchModeAll || mode == api.SearchModeBeatmapset {
 		sets, err := s.q.SearchBeatmapsets(ctx, sqlc.SearchBeatmapsetsParams{Pattern: pattern, MaxRows: limit})
 		if err != nil {
 			return err
 		}
-		data, err := s.beatmapsetsExtended(ctx, sets)
+		viewer, err := s.resolveAuth(c)
+		if err != nil {
+			return err
+		}
+		data, err := s.beatmapsetsExtended(ctx, sets, viewer)
 		if err != nil {
 			return err
 		}

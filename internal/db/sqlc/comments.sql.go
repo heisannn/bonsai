@@ -9,6 +9,32 @@ import (
 	"context"
 )
 
+const countWebComments = `-- name: CountWebComments :one
+SELECT count(*)::int
+FROM comments JOIN users ON users.id = comments.user_id
+WHERE comments.target_type = $1 AND comments.target_id = $2
+  AND ((users.privileges & 1) = 1 OR $3::bool OR users.id = $4::int)
+`
+
+type CountWebCommentsParams struct {
+	TargetType        string
+	TargetID          int64
+	IncludeRestricted bool
+	ViewerID          int32
+}
+
+func (q *Queries) CountWebComments(ctx context.Context, arg CountWebCommentsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countWebComments,
+		arg.TargetType,
+		arg.TargetID,
+		arg.IncludeRestricted,
+		arg.ViewerID,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createComment = `-- name: CreateComment :one
 INSERT INTO comments (target_id, target_type, user_id, time_ms, comment, colour)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -88,6 +114,76 @@ func (q *Queries) ListComments(ctx context.Context, arg ListCommentsParams) ([]L
 			&i.Comment.CreatedAt,
 			&i.UserName,
 			&i.UserPrivileges,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebComments = `-- name: ListWebComments :many
+SELECT comments.id, comments.target_id, comments.target_type, comments.user_id, comments.time_ms, comments.comment, comments.colour, comments.created_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+FROM comments JOIN users ON users.id = comments.user_id
+WHERE comments.target_type = $1 AND comments.target_id = $2
+  AND ((users.privileges & 1) = 1 OR $3::bool OR users.id = $4::int)
+ORDER BY comments.created_at DESC, comments.id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListWebCommentsParams struct {
+	TargetType        string
+	TargetID          int64
+	IncludeRestricted bool
+	ViewerID          int32
+	RowOffset         int32
+	MaxRows           int32
+}
+
+type ListWebCommentsRow struct {
+	Comment Comment
+	User    User
+}
+
+func (q *Queries) ListWebComments(ctx context.Context, arg ListWebCommentsParams) ([]ListWebCommentsRow, error) {
+	rows, err := q.db.Query(ctx, listWebComments,
+		arg.TargetType,
+		arg.TargetID,
+		arg.IncludeRestricted,
+		arg.ViewerID,
+		arg.RowOffset,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWebCommentsRow{}
+	for rows.Next() {
+		var i ListWebCommentsRow
+		if err := rows.Scan(
+			&i.Comment.ID,
+			&i.Comment.TargetID,
+			&i.Comment.TargetType,
+			&i.Comment.UserID,
+			&i.Comment.TimeMs,
+			&i.Comment.Comment,
+			&i.Comment.Colour,
+			&i.Comment.CreatedAt,
+			&i.User.ID,
+			&i.User.Name,
+			&i.User.SafeName,
+			&i.User.Email,
+			&i.User.PwBcrypt,
+			&i.User.Privileges,
+			&i.User.Country,
+			&i.User.SilenceEnd,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BanchoUserID,
 		); err != nil {
 			return nil, err
 		}

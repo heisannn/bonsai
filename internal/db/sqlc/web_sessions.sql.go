@@ -47,6 +47,20 @@ func (q *Queries) DeleteExpiredWebSessions(ctx context.Context) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteOtherWebSessionsByUser = `-- name: DeleteOtherWebSessionsByUser :exec
+DELETE FROM web_sessions WHERE user_id = $1 AND token_hash <> $2
+`
+
+type DeleteOtherWebSessionsByUserParams struct {
+	UserID    int32
+	TokenHash []byte
+}
+
+func (q *Queries) DeleteOtherWebSessionsByUser(ctx context.Context, arg DeleteOtherWebSessionsByUserParams) error {
+	_, err := q.db.Exec(ctx, deleteOtherWebSessionsByUser, arg.UserID, arg.TokenHash)
+	return err
+}
+
 const deleteWebSession = `-- name: DeleteWebSession :exec
 DELETE FROM web_sessions WHERE token_hash = $1
 `

@@ -39,6 +39,16 @@ SearchMode:
   enum: [all, user, beatmapset]
   default: all
   example: all
+CommentableType:
+  type: string
+  description: コメントの対象の種類
+  enum: [beatmapset, beatmap, score]
+  example: beatmapset
+FavouriteAction:
+  type: string
+  description: お気に入りの操作
+  enum: [favourite, unfavourite]
+  example: favourite
 ScoreSource:
   type: string
   description: bonsai 拡張。スコアの出どころ（bonsai に送信されたもの / Bancho から同期したもの）
@@ -424,6 +434,9 @@ BeatmapsetExtended:
           type: array
           items:
             $ref: '#/Beatmap'
+        has_favourited:
+          type: boolean
+          description: bonsai 拡張。ログイン中ユーザーがお気に入り登録しているか（未ログインのときは省略）
 BeatmapExtended:
   allOf:
     - $ref: '#/Beatmap'
@@ -628,5 +641,175 @@ ServerStatus:
       type: integer
       format: int64
     active_matches:
+      type: integer
+      format: int32
+
+# ---- Account (bonsai extension) ----
+AvatarResponse:
+  type: object
+  required: [avatar_url]
+  properties:
+    avatar_url:
+      type: string
+      example: https://a.example.com/3
+ChangePasswordRequest:
+  type: object
+  required: [current_password, new_password]
+  properties:
+    current_password:
+      type: string
+      format: password
+    new_password:
+      type: string
+      format: password
+
+# ---- Social ----
+UserRelation:
+  type: object
+  required: [target_id, relation_type, mutual, target]
+  properties:
+    target_id:
+      type: integer
+      format: int32
+    relation_type:
+      type: string
+      enum: [friend]
+    mutual:
+      type: boolean
+      description: 相手もこちらをフレンドに追加しているか
+    target:
+      $ref: '#/UserCompact'
+AddFriendRequest:
+  type: object
+  required: [target_id]
+  properties:
+    target_id:
+      type: integer
+      format: int32
+FavouriteRequest:
+  type: object
+  required: [action]
+  properties:
+    action:
+      $ref: '#/FavouriteAction'
+FavouriteStatus:
+  type: object
+  required: [favourite_count, has_favourited]
+  properties:
+    favourite_count:
+      type: integer
+      format: int32
+    has_favourited:
+      type: boolean
+Comment:
+  type: object
+  required: [id, user_id, commentable_type, commentable_id, message, created_at]
+  properties:
+    id:
+      type: integer
+      format: int64
+    user_id:
+      type: integer
+      format: int32
+    commentable_type:
+      $ref: '#/CommentableType'
+    commentable_id:
+      type: integer
+      format: int64
+    message:
+      type: string
+    created_at:
+      type: string
+      format: date-time
+CommentBundle:
+  type: object
+  required: [comments, users, total, has_more]
+  properties:
+    comments:
+      type: array
+      items:
+        $ref: '#/Comment'
+    users:
+      type: array
+      description: '`comments` の投稿者（重複なし）'
+      items:
+        $ref: '#/UserCompact'
+    total:
+      type: integer
+      format: int32
+      description: 対象へのコメントの総数
+    has_more:
+      type: boolean
+      description: '`offset + limit` より後ろにまだコメントがあるか'
+CreateCommentRequest:
+  type: object
+  required: [commentable_type, commentable_id, message]
+  properties:
+    commentable_type:
+      $ref: '#/CommentableType'
+    commentable_id:
+      type: integer
+      format: int64
+    message:
+      type: string
+
+# ---- Online / Multiplayer ----
+OnlineUser:
+  type: object
+  required: [user, action, info_text, mode, map_id]
+  properties:
+    user:
+      $ref: '#/UserCompact'
+    action:
+      type: string
+      description: Bancho のステータス（`idle`・`playing` など）
+      example: playing
+    info_text:
+      type: string
+      description: ステータスの補足（プレイ中の譜面名など）
+    mode:
+      $ref: '#/Ruleset'
+    map_id:
+      type: integer
+      format: int32
+      description: 対象の譜面 ID（なければ 0）
+OnlineUsersResponse:
+  type: object
+  required: [users, total]
+  properties:
+    users:
+      type: array
+      items:
+        $ref: '#/OnlineUser'
+    total:
+      type: integer
+      format: int32
+MatchSummary:
+  type: object
+  required: [id, name, in_progress, map_name, host_id, host_name]
+  properties:
+    id:
+      type: integer
+      format: int32
+    name:
+      type: string
+    in_progress:
+      type: boolean
+    map_name:
+      type: string
+    host_id:
+      type: integer
+      format: int32
+    host_name:
+      type: string
+MatchesResponse:
+  type: object
+  required: [matches, total]
+  properties:
+    matches:
+      type: array
+      items:
+        $ref: '#/MatchSummary'
+    total:
       type: integer
       format: int32

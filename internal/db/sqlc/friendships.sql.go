@@ -63,6 +63,55 @@ func (q *Queries) ListFriendIDs(ctx context.Context, userID int32) ([]int32, err
 	return items, nil
 }
 
+const listFriendsWithMutual = `-- name: ListFriendsWithMutual :many
+SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id,
+    EXISTS (
+        SELECT 1 FROM friendships rev
+        WHERE rev.user_id = f.friend_id AND rev.friend_id = f.user_id
+    )::bool AS mutual
+FROM friendships f JOIN users ON users.id = f.friend_id
+WHERE f.user_id = $1
+ORDER BY users.id ASC
+`
+
+type ListFriendsWithMutualRow struct {
+	User   User
+	Mutual bool
+}
+
+func (q *Queries) ListFriendsWithMutual(ctx context.Context, userID int32) ([]ListFriendsWithMutualRow, error) {
+	rows, err := q.db.Query(ctx, listFriendsWithMutual, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFriendsWithMutualRow{}
+	for rows.Next() {
+		var i ListFriendsWithMutualRow
+		if err := rows.Scan(
+			&i.User.ID,
+			&i.User.Name,
+			&i.User.SafeName,
+			&i.User.Email,
+			&i.User.PwBcrypt,
+			&i.User.Privileges,
+			&i.User.Country,
+			&i.User.SilenceEnd,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BanchoUserID,
+			&i.Mutual,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeFriend = `-- name: RemoveFriend :exec
 DELETE FROM friendships WHERE user_id = $1 AND friend_id = $2
 `

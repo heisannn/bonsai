@@ -82,3 +82,39 @@ getBeatmapScores:
         $ref: '../components/responses.yaml#/Unauthorized'
       '404':
         $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/beatmapsets/{beatmapset}/favourites
+toggleBeatmapsetFavourite:
+  post:
+    tags: [Beatmaps]
+    operationId: toggleBeatmapsetFavourite
+    summary: 譜面セットをお気に入りに追加する / 外す
+    description: 同じ操作を繰り返しても状態は変わりません。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/BeatmapsetPathParam'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/FavouriteRequest'
+    responses:
+      '200':
+        description: 操作後の状態
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/FavouriteStatus'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '415':
+        $ref: '../components/responses.yaml#/UnsupportedMediaType'

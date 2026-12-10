@@ -57,6 +57,22 @@ func (q *Queries) CountFavouritesBySetIDs(ctx context.Context, setIds []int32) (
 	return items, nil
 }
 
+const hasFavourited = `-- name: HasFavourited :one
+SELECT EXISTS (SELECT 1 FROM favourites WHERE user_id = $1 AND set_id = $2)
+`
+
+type HasFavouritedParams struct {
+	UserID int32
+	SetID  int32
+}
+
+func (q *Queries) HasFavourited(ctx context.Context, arg HasFavouritedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasFavourited, arg.UserID, arg.SetID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const listFavouriteSetIDs = `-- name: ListFavouriteSetIDs :many
 SELECT set_id FROM favourites WHERE user_id = $1 ORDER BY created_at
 `
@@ -79,4 +95,96 @@ func (q *Queries) ListFavouriteSetIDs(ctx context.Context, userID int32) ([]int3
 		return nil, err
 	}
 	return items, nil
+}
+
+const listFavouritedSetIDsIn = `-- name: ListFavouritedSetIDsIn :many
+SELECT set_id FROM favourites WHERE user_id = $1 AND set_id = ANY($2::int[])
+`
+
+type ListFavouritedSetIDsInParams struct {
+	UserID int32
+	SetIds []int32
+}
+
+func (q *Queries) ListFavouritedSetIDsIn(ctx context.Context, arg ListFavouritedSetIDsInParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, listFavouritedSetIDsIn, arg.UserID, arg.SetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int32{}
+	for rows.Next() {
+		var set_id int32
+		if err := rows.Scan(&set_id); err != nil {
+			return nil, err
+		}
+		items = append(items, set_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserFavouriteBeatmapsets = `-- name: ListUserFavouriteBeatmapsets :many
+SELECT beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+FROM favourites JOIN beatmapsets ON beatmapsets.id = favourites.set_id
+WHERE favourites.user_id = $1
+ORDER BY favourites.created_at DESC, beatmapsets.id DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListUserFavouriteBeatmapsetsParams struct {
+	UserID    int32
+	RowOffset int32
+	MaxRows   int32
+}
+
+type ListUserFavouriteBeatmapsetsRow struct {
+	Beatmapset Beatmapset
+}
+
+func (q *Queries) ListUserFavouriteBeatmapsets(ctx context.Context, arg ListUserFavouriteBeatmapsetsParams) ([]ListUserFavouriteBeatmapsetsRow, error) {
+	rows, err := q.db.Query(ctx, listUserFavouriteBeatmapsets, arg.UserID, arg.RowOffset, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserFavouriteBeatmapsetsRow{}
+	for rows.Next() {
+		var i ListUserFavouriteBeatmapsetsRow
+		if err := rows.Scan(
+			&i.Beatmapset.ID,
+			&i.Beatmapset.Artist,
+			&i.Beatmapset.Title,
+			&i.Beatmapset.Creator,
+			&i.Beatmapset.Status,
+			&i.Beatmapset.HasVideo,
+			&i.Beatmapset.LastUpdate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeFavourite = `-- name: RemoveFavourite :execrows
+DELETE FROM favourites WHERE user_id = $1 AND set_id = $2
+`
+
+type RemoveFavouriteParams struct {
+	UserID int32
+	SetID  int32
+}
+
+func (q *Queries) RemoveFavourite(ctx context.Context, arg RemoveFavouriteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeFavourite, arg.UserID, arg.SetID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

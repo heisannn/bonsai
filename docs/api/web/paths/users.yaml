@@ -148,3 +148,33 @@ getUserScores:
         $ref: '../components/responses.yaml#/BadRequest'
       '404':
         $ref: '../components/responses.yaml#/NotFound'
+
+# /api/v2/users/{user}/beatmapsets/favourite
+getUserFavouriteBeatmapsets:
+  get:
+    tags: [Users, Beatmaps]
+    operationId: getUserFavouriteBeatmapsets
+    summary: ユーザーがお気に入り登録した譜面セットを取得する
+    description: |
+      お気に入りに追加した新しい順に返します。
+
+      認証は任意です。ログイン中なら各譜面セットに `has_favourited` が付きます。制限中のユーザーは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/UserPathParam'
+      - $ref: '../components/parameters.yaml#/LimitParam'
+      - $ref: '../components/parameters.yaml#/OffsetParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/schemas.yaml#/BeatmapsetExtended'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'

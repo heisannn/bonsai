@@ -115,3 +115,168 @@ getServerStatus:
           application/json:
             schema:
               $ref: '../components/schemas.yaml#/ServerStatus'
+
+# /api/v2/bonsai/online
+listOnlineUsers:
+  get:
+    tags: [Server]
+    operationId: listOnlineUsers
+    summary: オンラインのプレイヤー一覧を取得する
+    description: |
+      Bancho に接続中のプレイヤーと、その現在のステータスを返します。
+
+      認証は任意です。制限中のユーザーは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/OnlineUsersResponse'
+
+# /api/v2/bonsai/matches
+listMatches:
+  get:
+    tags: [Server]
+    operationId: listMatches
+    summary: マルチプレイのロビー一覧を取得する
+    security: []
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/MatchesResponse'
+
+# /api/v2/bonsai/me/avatar
+myAvatar:
+  put:
+    tags: [Account]
+    operationId: uploadAvatar
+    summary: アバターを変更する
+    description: 画像を `multipart/form-data` の `avatar` で送ります。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    requestBody:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [avatar]
+            properties:
+              avatar:
+                type: string
+                format: binary
+                description: アバター画像
+    responses:
+      '200':
+        description: 変更しました
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/AvatarResponse'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '413':
+        $ref: '../components/responses.yaml#/PayloadTooLarge'
+      '415':
+        description: '`Content-Type` が `multipart/form-data` ではない、または画像の形式に対応していません'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ErrorResponse'
+            example:
+              error: unsupported media type
+  delete:
+    tags: [Account]
+    operationId: deleteAvatar
+    summary: アバターを削除してデフォルトに戻す
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    responses:
+      '204':
+        description: 削除しました
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+# /api/v2/bonsai/me/password
+changeMyPassword:
+  put:
+    tags: [Account]
+    operationId: changePassword
+    summary: パスワードを変更する
+    description: |
+      現在のパスワードを確認してから変更します。変更したセッション以外の Web セッションはすべて破棄します。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/ChangePasswordRequest'
+    responses:
+      '204':
+        description: 変更しました
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '415':
+        $ref: '../components/responses.yaml#/UnsupportedMediaType'
+      '422':
+        description: 現在のパスワードが違う、または新しいパスワードが条件を満たしません
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/ErrorResponse'
+            example:
+              error: current password is incorrect
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+
+# /api/v2/bonsai/me/impersonation/sync
+syncMyImpersonation:
+  post:
+    tags: [Account]
+    operationId: syncImpersonation
+    summary: 紐づいた Bancho アカウントの統計を今すぐ同期する
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/ModeQueryParam'
+    responses:
+      '200':
+        description: 同期後のユーザー
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserExtended'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
+      '503':
+        $ref: '../components/responses.yaml#/ServiceUnavailable'

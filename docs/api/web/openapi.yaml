@@ -15,7 +15,7 @@ info:
     - bonsai 独自のエンドポイントは `/api/v2/bonsai/*` に置きます。
     - 既存のエンドポイントに対する bonsai 独自の追加は次のとおりです。
       - クエリ `variant`（`vanilla` / `relax` / `autopilot`）: Relax / Autopilot のリーダーボードを選びます。省略時は `vanilla` です。
-      - `UserCompact.privileges`、`UserExtended.bonsai_impersonation`、`Score.source`
+      - `UserCompact.privileges`、`UserExtended.bonsai_impersonation`、`Score.source`、`BeatmapsetExtended.has_favourited`
 
     ## 認証
 
@@ -44,12 +44,14 @@ security:
 
 tags:
   - name: Auth
+  - name: Account
   - name: Server
   - name: Users
   - name: Rankings
   - name: Beatmaps
   - name: Scores
   - name: Search
+  - name: Social
 
 paths:
   /api/v2/bonsai/auth/register:
@@ -60,6 +62,16 @@ paths:
     $ref: './paths/bonsai.yaml#/logoutWebAccount'
   /api/v2/bonsai/status:
     $ref: './paths/bonsai.yaml#/getServerStatus'
+  /api/v2/bonsai/online:
+    $ref: './paths/bonsai.yaml#/listOnlineUsers'
+  /api/v2/bonsai/matches:
+    $ref: './paths/bonsai.yaml#/listMatches'
+  /api/v2/bonsai/me/avatar:
+    $ref: './paths/bonsai.yaml#/myAvatar'
+  /api/v2/bonsai/me/password:
+    $ref: './paths/bonsai.yaml#/changeMyPassword'
+  /api/v2/bonsai/me/impersonation/sync:
+    $ref: './paths/bonsai.yaml#/syncMyImpersonation'
   /api/v2/me:
     $ref: './paths/users.yaml#/getCurrentUser'
   /api/v2/me/{mode}:
@@ -72,8 +84,16 @@ paths:
     $ref: './paths/users.yaml#/getUserByMode'
   /api/v2/users/{user}/scores/{type}:
     $ref: './paths/users.yaml#/getUserScores'
+  /api/v2/users/{user}/beatmapsets/favourite:
+    $ref: './paths/users.yaml#/getUserFavouriteBeatmapsets'
+  /api/v2/friends:
+    $ref: './paths/social.yaml#/friends'
+  /api/v2/friends/{user}:
+    $ref: './paths/social.yaml#/friend'
   /api/v2/beatmapsets/{beatmapset}:
     $ref: './paths/beatmaps.yaml#/getBeatmapset'
+  /api/v2/beatmapsets/{beatmapset}/favourites:
+    $ref: './paths/beatmaps.yaml#/toggleBeatmapsetFavourite'
   /api/v2/beatmaps/{beatmap}:
     $ref: './paths/beatmaps.yaml#/getBeatmap'
   /api/v2/beatmaps/{beatmap}/scores:
@@ -84,6 +104,8 @@ paths:
     $ref: './paths/scores.yaml#/downloadScoreReplay'
   /api/v2/search:
     $ref: './paths/search.yaml#/search'
+  /api/v2/comments:
+    $ref: './paths/social.yaml#/comments'
 
 components:
   securitySchemes:
@@ -103,6 +125,8 @@ components:
       $ref: './components/parameters.yaml#/ModeQueryParam'
     UserPathParam:
       $ref: './components/parameters.yaml#/UserPathParam'
+    FriendUserPathParam:
+      $ref: './components/parameters.yaml#/FriendUserPathParam'
     BeatmapsetPathParam:
       $ref: './components/parameters.yaml#/BeatmapsetPathParam'
     BeatmapPathParam:
@@ -128,6 +152,10 @@ components:
       $ref: './components/schemas.yaml#/BeatmapScoreScope'
     SearchMode:
       $ref: './components/schemas.yaml#/SearchMode'
+    CommentableType:
+      $ref: './components/schemas.yaml#/CommentableType'
+    FavouriteAction:
+      $ref: './components/schemas.yaml#/FavouriteAction'
     ScoreSource:
       $ref: './components/schemas.yaml#/ScoreSource'
     ErrorResponse:
@@ -184,6 +212,32 @@ components:
       $ref: './components/schemas.yaml#/SearchResult'
     ServerStatus:
       $ref: './components/schemas.yaml#/ServerStatus'
+    AvatarResponse:
+      $ref: './components/schemas.yaml#/AvatarResponse'
+    ChangePasswordRequest:
+      $ref: './components/schemas.yaml#/ChangePasswordRequest'
+    UserRelation:
+      $ref: './components/schemas.yaml#/UserRelation'
+    AddFriendRequest:
+      $ref: './components/schemas.yaml#/AddFriendRequest'
+    FavouriteRequest:
+      $ref: './components/schemas.yaml#/FavouriteRequest'
+    FavouriteStatus:
+      $ref: './components/schemas.yaml#/FavouriteStatus'
+    Comment:
+      $ref: './components/schemas.yaml#/Comment'
+    CommentBundle:
+      $ref: './components/schemas.yaml#/CommentBundle'
+    CreateCommentRequest:
+      $ref: './components/schemas.yaml#/CreateCommentRequest'
+    OnlineUser:
+      $ref: './components/schemas.yaml#/OnlineUser'
+    OnlineUsersResponse:
+      $ref: './components/schemas.yaml#/OnlineUsersResponse'
+    MatchSummary:
+      $ref: './components/schemas.yaml#/MatchSummary'
+    MatchesResponse:
+      $ref: './components/schemas.yaml#/MatchesResponse'
   responses:
     BadRequest:
       $ref: './components/responses.yaml#/BadRequest'
@@ -193,3 +247,7 @@ components:
       $ref: './components/responses.yaml#/NotFound'
     TooManyRequests:
       $ref: './components/responses.yaml#/TooManyRequests'
+    PayloadTooLarge:
+      $ref: './components/responses.yaml#/PayloadTooLarge'
+    ServiceUnavailable:
+      $ref: './components/responses.yaml#/ServiceUnavailable'

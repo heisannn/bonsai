@@ -157,16 +157,23 @@ func ValidateRegistration(username, email, password string, existsUsername, exis
 		e.UserEmail = append(e.UserEmail, MsgEmailTaken)
 	}
 
+	e.Password = ValidatePassword(password)
+	return e
+}
+
+// ValidatePassword returns the policy messages password violates, or nil.
+func ValidatePassword(password string) []string {
+	var msgs []string
 	if n := utf8.RuneCountInString(password); n < 8 || n > 32 {
-		e.Password = append(e.Password, MsgPasswordLength)
+		msgs = append(msgs, MsgPasswordLength)
 	}
 	if uniqueRunes(password) <= 3 {
-		e.Password = append(e.Password, MsgPasswordUnique)
+		msgs = append(msgs, MsgPasswordUnique)
 	}
 	if slices.Contains(DisallowedPasswords, strings.ToLower(password)) {
-		e.Password = append(e.Password, MsgPasswordTooSimple)
+		msgs = append(msgs, MsgPasswordTooSimple)
 	}
-	return e
+	return msgs
 }
 
 func validateUsernameShape(username string) []string {

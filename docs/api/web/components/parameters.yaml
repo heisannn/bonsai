@@ -26,6 +26,15 @@ UserPathParam:
   schema:
     type: string
   example: '3'
+FriendUserPathParam:
+  name: user
+  in: path
+  required: true
+  description: フレンドから外すユーザーの ID
+  schema:
+    type: integer
+    format: int32
+  example: 3
 BeatmapsetPathParam:
   name: beatmapset
   in: path

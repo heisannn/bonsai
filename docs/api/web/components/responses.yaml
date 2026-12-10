@@ -46,3 +46,19 @@ UnsupportedMediaType:
         $ref: './schemas.yaml#/ErrorResponse'
       example:
         error: content type must be application/json
+PayloadTooLarge:
+  description: リクエストボディが大きすぎます
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: payload too large
+ServiceUnavailable:
+  description: 依存するサービスが一時的に使えません
+  content:
+    application/json:
+      schema:
+        $ref: './schemas.yaml#/ErrorResponse'
+      example:
+        error: service unavailable

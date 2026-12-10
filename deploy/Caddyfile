@@ -25,6 +25,10 @@
 :80 {
 	@bancho host c.{$DOMAIN:localhost} ce.{$DOMAIN:localhost} c4.{$DOMAIN:localhost} c5.{$DOMAIN:localhost} c6.{$DOMAIN:localhost} c.ppy.sh ce.ppy.sh c4.ppy.sh c5.ppy.sh c6.ppy.sh
 	handle @bancho {
+		# /internal/* is bancho's state feed for api.*, reached over the
+		# compose network only.
+		@bancho_internal path /internal/*
+		respond @bancho_internal 404
 		import proxy bancho:8080
 	}
 

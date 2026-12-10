@@ -23,3 +23,6 @@ DELETE FROM web_sessions WHERE user_id = $1;
 
 -- name: DeleteExpiredWebSessions :execrows
 DELETE FROM web_sessions WHERE expires_at <= now();
+
+-- name: DeleteOtherWebSessionsByUser :exec
+DELETE FROM web_sessions WHERE user_id = $1 AND token_hash <> $2;

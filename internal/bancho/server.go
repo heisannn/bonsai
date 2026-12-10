@@ -159,6 +159,7 @@ func Register(e *echo.Echo, srv *Server) {
 			"postBancho": {postBanchoHeaderMiddleware()},
 		},
 	})
+	e.GET("/internal/state", srv.GetInternalState)
 }
 
 // postBanchoHeaderMiddleware rejects a User-Agent other than "osu!" with 422,

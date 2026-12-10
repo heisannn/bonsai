@@ -38,6 +38,9 @@ type Config struct {
 	WelcomeMessage     string   // WELCOME_MESSAGE
 
 	CORSOrigins []string // CORS_ORIGINS, comma-separated origins allowed to call api.*
+	// BanchoInternalURL is BANCHO_INTERNAL_URL, the base URL api.* reads live
+	// bancho state from; empty falls back to the database.
+	BanchoInternalURL string
 	// CookieSecure is COOKIE_SECURE; unset means SecureCookies decides from Domain.
 	CookieSecure *bool
 }
@@ -132,6 +135,7 @@ func LoadFromEnv(getenv func(string) string) (Config, error) {
 		boolean("COOKIE_SECURE", &secure)
 		c.CookieSecure = &secure
 	}
+	str("BANCHO_INTERNAL_URL", &c.BanchoInternalURL)
 	str("MENU_ICON_URL", &c.MenuIconURL)
 	str("MENU_ICON_ONCLICK_URL", &c.MenuIconOnclickURL)
 	c.WelcomeMessage = getenv("WELCOME_MESSAGE")

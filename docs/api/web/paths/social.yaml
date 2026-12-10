@@ -1,0 +1,141 @@
+# /api/v2/friends
+friends:
+  get:
+    tags: [Social]
+    operationId: listFriends
+    summary: フレンド一覧を取得する
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/schemas.yaml#/UserRelation'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+  post:
+    tags: [Social]
+    operationId: addFriend
+    summary: フレンドに追加する
+    description: すでにフレンドなら何もせず、現在の関係を返します。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/AddFriendRequest'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/UserRelation'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '415':
+        $ref: '../components/responses.yaml#/UnsupportedMediaType'
+
+# /api/v2/friends/{user}
+friend:
+  delete:
+    tags: [Social]
+    operationId: removeFriend
+    summary: フレンドから外す
+    description: フレンドでなくても 204 を返します。
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - $ref: '../components/parameters.yaml#/FriendUserPathParam'
+    responses:
+      '204':
+        description: 外しました
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+
+# /api/v2/comments
+comments:
+  get:
+    tags: [Social]
+    operationId: listComments
+    summary: コメント一覧を取得する
+    description: |
+      新しい順に返します。
+
+      認証は任意です。制限中のユーザーのコメントは本人とスタッフにだけ見えます。
+    security:
+      - {}
+      - SessionCookie: []
+      - BearerAuth: []
+    parameters:
+      - name: commentable_type
+        in: query
+        required: true
+        schema:
+          $ref: '../components/schemas.yaml#/CommentableType'
+      - name: commentable_id
+        in: query
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - $ref: '../components/parameters.yaml#/LimitParam'
+      - $ref: '../components/parameters.yaml#/OffsetParam'
+    responses:
+      '200':
+        description: OK
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/CommentBundle'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+  post:
+    tags: [Social]
+    operationId: createComment
+    summary: コメントを投稿する
+    security:
+      - SessionCookie: []
+      - BearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/schemas.yaml#/CreateCommentRequest'
+    responses:
+      '201':
+        description: 投稿したコメントだけを含む `CommentBundle`（`total` は 1、`has_more` は false）
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas.yaml#/CommentBundle'
+      '400':
+        $ref: '../components/responses.yaml#/BadRequest'
+      '401':
+        $ref: '../components/responses.yaml#/Unauthorized'
+      '403':
+        $ref: '../components/responses.yaml#/Forbidden'
+      '404':
+        $ref: '../components/responses.yaml#/NotFound'
+      '415':
+        $ref: '../components/responses.yaml#/UnsupportedMediaType'
+      '429':
+        $ref: '../components/responses.yaml#/TooManyRequests'
