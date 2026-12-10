@@ -1,4 +1,5 @@
 ValidationError:
+  x-go-name: ValidationErrorResponse
   description: |
     リクエストの検証エラーです。主に `User-Agent` ヘッダーが無い、または値が `osu!` ではない場合に返します。
   headers:
