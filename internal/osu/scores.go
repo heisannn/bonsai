@@ -25,6 +25,7 @@ import (
 	"github.com/heisannn/bonsai/internal/pp/beatmap"
 	ppmods "github.com/heisannn/bonsai/internal/pp/mods"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/ranking"
 	"github.com/heisannn/bonsai/internal/scoring"
 )
 
@@ -513,13 +514,7 @@ func (s *Server) performance(ctx context.Context, bm sqlc.Beatmap, sub submissio
 }
 
 func (s *Server) globalRank(c *echo.Context, user sqlc.User, st sqlc.UserStat) (int32, error) {
-	if impersonated(user, st.Mode) {
-		return st.BanchoRank, nil
-	}
-	rank, err := s.q.GetGlobalRank(c.Request().Context(), sqlc.GetGlobalRankParams{UserID: user.ID, Mode: st.Mode})
-	if isNotFound(err) {
-		return 0, nil
-	}
+	rank, _, err := ranking.GlobalRank(c.Request().Context(), s.q, s.official, s.logger, ranking.PlayerFromUser(user), st)
 	return rank, err
 }
 

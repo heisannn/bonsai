@@ -80,7 +80,7 @@ func (q *Queries) DeleteWebSessionsByUser(ctx context.Context, userID int32) err
 }
 
 const getWebSession = `-- name: GetWebSession :one
-SELECT web_sessions.token_hash, web_sessions.user_id, web_sessions.created_at, web_sessions.expires_at, web_sessions.last_seen_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT web_sessions.token_hash, web_sessions.user_id, web_sessions.created_at, web_sessions.expires_at, web_sessions.last_seen_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM web_sessions JOIN users ON users.id = web_sessions.user_id
 WHERE web_sessions.token_hash = $1 AND web_sessions.expires_at > now()
 `
@@ -111,6 +111,7 @@ func (q *Queries) GetWebSession(ctx context.Context, tokenHash []byte) (GetWebSe
 		&i.User.UpdatedAt,
 		&i.User.BanchoUserID,
 		&i.User.HideOfficialLeaderboard,
+		&i.User.UseBanchoRank,
 	)
 	return i, err
 }

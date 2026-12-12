@@ -274,6 +274,7 @@ func (s *Server) refreshUser(ctx context.Context, p *PlayerSession) {
 	defer s.hub.mu.Unlock()
 	wasRestricted := p.restricted()
 	p.Privileges = auth.Privileges(u.Privileges)
+	p.UseBanchoRank = u.UseBanchoRank
 	if u.SilenceEnd != nil {
 		p.SilenceEnd = *u.SilenceEnd
 	}

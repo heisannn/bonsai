@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN use_bancho_rank BOOLEAN NOT NULL DEFAULT false;

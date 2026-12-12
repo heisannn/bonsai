@@ -23,6 +23,7 @@ import (
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/ranking"
 )
 
 const onlineWindow = 5 * time.Minute
@@ -362,15 +363,20 @@ func (s *Server) statistics(ctx context.Context, u sqlc.User, mode int16) (api.U
 		out.GlobalRank = positive(st.BanchoRank)
 		return out, nil
 	}
-	global, err := s.q.GetGlobalRank(ctx, sqlc.GetGlobalRankParams{UserID: u.ID, Mode: mode})
-	if err != nil && !isNotFound(err) {
+	st.UserID, st.Mode = u.ID, mode
+	global, source, err := ranking.GlobalRank(ctx, s.q, s.official, s.logger, ranking.PlayerFromUser(u), st)
+	if err != nil {
 		return api.UserStatistics{}, err
+	}
+	out.GlobalRank = positive(global)
+	if source != ranking.SourceLocal {
+		return out, nil
 	}
 	country, err := s.q.GetCountryRank(ctx, sqlc.GetCountryRankParams{UserID: u.ID, Mode: mode})
 	if err != nil && !isNotFound(err) {
 		return api.UserStatistics{}, err
 	}
-	out.GlobalRank, out.CountryRank = positive(global), positive(country)
+	out.CountryRank = positive(country)
 	return out, nil
 }
 

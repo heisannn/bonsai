@@ -30,9 +30,10 @@ type Map struct {
 }
 
 type Player struct {
-	ID        int32
-	StatsMode int16
-	Map       Map
+	ID           int32
+	StatsMode    int16
+	Map          Map
+	Impersonated bool
 }
 
 type command struct {
@@ -45,11 +46,12 @@ var commands = map[string]command{
 	"!leaderboard": {"!leaderboard toggle | status", 1, Bot.leaderboard},
 	"!np":          {"!np", 0, Bot.nowPlaying},
 	"!pp":          {"!pp 98.5%", 1, Bot.performance},
+	"!rank":        {"!rank toggle | status", 1, Bot.rank},
 	"!recent":      {"!recent", 0, Bot.recent},
 	"!stats":       {"!stats", 0, Bot.stats},
 }
 
-const help = "Commands: !help, !leaderboard toggle, !leaderboard status, !np, !pp 98.5%, !recent, !stats"
+const help = "Commands: !help, !leaderboard toggle, !leaderboard status, !np, !pp 98.5%, !rank toggle, !rank status, !recent, !stats"
 
 func Recognizes(text string) bool {
 	if !strings.HasPrefix(text, "!") {
@@ -98,6 +100,34 @@ func (b Bot) leaderboard(ctx context.Context, p Player, args []string) (string, 
 		return "Official leaderboard enabled, but the server has no osu! API configured. Showing bonsai scores only.", nil
 	}
 	return "Official leaderboard enabled where available. Refresh the leaderboard to see changes.", nil
+}
+
+func (b Bot) rank(ctx context.Context, p Player, args []string) (string, error) {
+	if args[0] != "toggle" && args[0] != "status" {
+		return "Usage: !rank toggle | status", nil
+	}
+	if p.Impersonated {
+		return "Bancho impersonation accounts always use Bancho ranking.", nil
+	}
+	var enabled bool
+	var err error
+	if args[0] == "toggle" {
+		enabled, err = b.DB.ToggleBanchoRank(ctx, p.ID)
+	} else {
+		var user sqlc.User
+		user, err = b.DB.GetUserByID(ctx, p.ID)
+		enabled = user.UseBanchoRank
+	}
+	if err != nil {
+		return "", err
+	}
+	if !enabled {
+		return "Pseudo-Bancho ranking disabled. Showing bonsai ranking.", nil
+	}
+	if !b.OfficialAvailable {
+		return "Pseudo-Bancho ranking enabled, but the server has no osu! API configured. Showing bonsai ranking.", nil
+	}
+	return "Pseudo-Bancho ranking enabled for vanilla modes (osu!/taiko/catch/mania).", nil
 }
 
 func (b Bot) stats(ctx context.Context, p Player, _ []string) (string, error) {

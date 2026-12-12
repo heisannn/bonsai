@@ -3,6 +3,7 @@ package bancho
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,53 @@ func (f *fakeQuerier) ToggleOfficialLeaderboard(_ context.Context, id int32) (bo
 	u.HideOfficialLeaderboard = !u.HideOfficialLeaderboard
 	f.users[id] = u
 	return u.HideOfficialLeaderboard, nil
+}
+
+func (f *fakeQuerier) ToggleBanchoRank(_ context.Context, id int32) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[id]
+	u.UseBanchoRank = !u.UseBanchoRank
+	f.users[id] = u
+	return u.UseBanchoRank, nil
+}
+
+func TestBotRankToggle(t *testing.T) {
+	h, _ := newImpersonationHarness(t)
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Pp: 15000}
+	alice, bob := h.mustLogin("alice"), h.mustLogin("bob smith")
+	h.poll(alice)
+	for _, tc := range []struct {
+		enabled bool
+		rank    int32
+		reply   string
+	}{{true, 5000, "enabled for vanilla modes"}, {false, 1, "disabled"}} {
+		got := h.poll(alice, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+		if m := messages(got); len(m) != 1 || !strings.Contains(m[0].Text, tc.reply) {
+			t.Fatalf("reply: %+v", m)
+		}
+		if h.q.users[3].UseBanchoRank != tc.enabled {
+			t.Fatalf("UseBanchoRank = %v", h.q.users[3].UseBanchoRank)
+		}
+		for _, frames := range [][]protocol.Frame{got, h.poll(bob)} {
+			pkts := find(frames, protocol.ServerUserStats)
+			if len(pkts) != 1 {
+				t.Fatalf("stats packets: %d", len(pkts))
+			}
+			if st := readFullStats(t, pkts[0]); st.UserID != 3 || st.Rank != tc.rank {
+				t.Fatalf("stats: %+v, want rank %d", st, tc.rank)
+			}
+		}
+	}
+
+	heartz, _ := h.login("bancho_Heartz", nil)
+	got := h.poll(heartz, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	if m := messages(got); len(m) != 1 || m[0].Text != "Bancho impersonation accounts always use Bancho ranking." {
+		t.Fatalf("impersonated reply: %+v", m)
+	}
+	if h.userBySafeName("bancho_heartz").UseBanchoRank || len(find(got, protocol.ServerUserStats)) != 0 {
+		t.Fatal("impersonated toggle changed rank preference")
+	}
 }
 
 func TestBotChat(t *testing.T) {
@@ -178,5 +226,234 @@ func TestBotChannelPermissions(t *testing.T) {
 	}
 	if h.q.users[4].HideOfficialLeaderboard || h.q.users[5].HideOfficialLeaderboard {
 		t.Fatal("unauthorized settings change")
+	}
+}
+
+type rankHookQuerier struct {
+	sqlc.Querier
+	onGetByID  func(id int32)
+	onGetStats func(userID int32, mode int16)
+}
+
+func (q *rankHookQuerier) GetUserByID(ctx context.Context, id int32) (sqlc.User, error) {
+	if q.onGetByID != nil {
+		q.onGetByID(id)
+	}
+	return q.Querier.GetUserByID(ctx, id)
+}
+
+func (q *rankHookQuerier) GetUserStats(ctx context.Context, arg sqlc.GetUserStatsParams) (sqlc.UserStat, error) {
+	if q.onGetStats != nil {
+		q.onGetStats(arg.UserID, arg.Mode)
+	}
+	return q.Querier.GetUserStats(ctx, arg)
+}
+
+func TestBotRankToggleTourneyMultiSession(t *testing.T) {
+	h, _ := newImpersonationHarness(t)
+	const refID = 7
+	h.q.stats[[2]int32{refID, 0}] = sqlc.UserStat{UserID: refID, Mode: 0, Pp: 15000}
+
+	normal := h.mustLogin("referee")
+	tour := h.tourneyLogin("referee")
+	bob := h.mustLogin("bob smith")
+	h.poll(normal)
+	h.poll(tour)
+	h.poll(bob)
+
+	got := h.poll(tour, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	if m := messages(got); len(m) != 1 || !strings.Contains(m[0].Text, "enabled") {
+		t.Fatalf("unexpected bot reply: %+v", m)
+	}
+	h.poll(bob)
+
+	req := clientPacket(protocol.PacketUserStatsRequest, new(protocol.Writer).I32List([]int32{refID}))
+	pkts := find(h.poll(bob, req), protocol.ServerUserStats)
+	if len(pkts) != 1 || readFullStats(t, pkts[0]).Rank != 5000 {
+		t.Fatalf("USER_STATS_REQUEST after tourney toggle = %d pkts, rank %d", len(pkts), readFullStats(t, pkts[0]).Rank)
+	}
+
+	play := new(protocol.Writer).U8(2).String("Artist - Title").String("md5").U32(0).U8(0).I32(1)
+	h.poll(normal, clientPacket(protocol.PacketChangeAction, play))
+	pkts = find(h.poll(bob), protocol.ServerUserStats)
+	if len(pkts) != 1 || readFullStats(t, pkts[0]).Rank != 5000 {
+		t.Fatalf("normal session ChangeAction broadcast = %d pkts, rank %d", len(pkts), readFullStats(t, pkts[0]).Rank)
+	}
+}
+
+func TestBotRankToggleModeSwitchRace(t *testing.T) {
+	h, _ := newImpersonationHarness(t)
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Mode: 0, Pp: 15000}
+	h.q.stats[[2]int32{3, 1}] = sqlc.UserStat{UserID: 3, Mode: 1, Pp: 15000}
+
+	alice := h.mustLogin("alice")
+	bob := h.mustLogin("bob smith")
+	h.poll(alice)
+	h.poll(bob)
+
+	poll2Started := make(chan struct{})
+	poll2Done := make(chan struct{})
+	toggleInReload := make(chan struct{})
+	var mu sync.Mutex
+	getUserCalls := 0
+	var onceRefresh, onceReload sync.Once
+
+	h.srv.q = &rankHookQuerier{
+		Querier: h.q,
+		onGetByID: func(id int32) {
+			if id != 3 {
+				return
+			}
+			mu.Lock()
+			getUserCalls++
+			n := getUserCalls
+			mu.Unlock()
+			if n == 3 {
+				onceReload.Do(func() {
+					close(toggleInReload)
+					<-poll2Done
+				})
+			}
+		},
+		onGetStats: func(userID int32, mode int16) {
+			if userID == 3 && mode == 1 {
+				onceRefresh.Do(func() {
+					close(poll2Started)
+					<-toggleInReload
+				})
+			}
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		toTaiko := new(protocol.Writer).U8(0).String("").String("").U32(0).U8(1).I32(0)
+		h.poll(alice, clientPacket(protocol.PacketChangeAction, toTaiko))
+		close(poll2Done)
+	}()
+	<-poll2Started
+	go func() {
+		defer wg.Done()
+		h.poll(alice, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	}()
+	wg.Wait()
+	h.poll(bob)
+
+	req := clientPacket(protocol.PacketUserStatsRequest, new(protocol.Writer).I32List([]int32{3}))
+	pkts := find(h.poll(bob, req), protocol.ServerUserStats)
+	if len(pkts) != 1 {
+		t.Fatalf("expected 1 stats packet, got %d", len(pkts))
+	}
+	st := readFullStats(t, pkts[0])
+	if st.Mode != 1 || st.Rank != 5000 {
+		t.Fatalf("after !rank toggle + Taiko switch: mode=%d rank=%d, want mode=1 rank=5000", st.Mode, st.Rank)
+	}
+}
+
+func TestBotRankToggleLogoutRace(t *testing.T) {
+	h, _ := newImpersonationHarness(t)
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Mode: 0, Pp: 15000}
+
+	alice := h.mustLogin("alice")
+	bob := h.mustLogin("bob smith")
+	h.poll(alice)
+	h.poll(bob)
+	h.clock.advance(2 * time.Second)
+
+	inReload := make(chan struct{})
+	loggedOut := make(chan struct{})
+	var once sync.Once
+
+	h.srv.q = &rankHookQuerier{
+		Querier: h.q,
+		onGetStats: func(userID int32, mode int16) {
+			if userID == 3 && mode == 0 {
+				once.Do(func() {
+					close(inReload)
+					<-loggedOut
+				})
+			}
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		h.poll(alice, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	}()
+
+	<-inReload
+	h.poll(alice, clientPacket(protocol.PacketLogout, new(protocol.Writer).I32(0)))
+	close(loggedOut)
+	wg.Wait()
+
+	bobFrames := h.poll(bob)
+	logoutIdx, statsIdx := -1, -1
+	for i, f := range bobFrames {
+		switch f.ID {
+		case protocol.ServerUserLogout:
+			logoutIdx = i
+		case protocol.ServerUserStats:
+			if readFullStats(t, f).UserID == 3 {
+				statsIdx = i
+			}
+		}
+	}
+	if logoutIdx == -1 || statsIdx > logoutIdx {
+		t.Fatalf("logoutIdx=%d statsIdx=%d", logoutIdx, statsIdx)
+	}
+}
+
+func TestBotRankToggleOutOfOrderRace(t *testing.T) {
+	h, _ := newImpersonationHarness(t)
+	h.q.stats[[2]int32{3, 0}] = sqlc.UserStat{UserID: 3, Mode: 0, Pp: 15000}
+
+	alice := h.mustLogin("alice")
+	bob := h.mustLogin("bob smith")
+	h.poll(alice)
+	h.poll(bob)
+
+	toggle1Reloading := make(chan struct{})
+	toggle2Done := make(chan struct{})
+	var mu sync.Mutex
+	statsCalls := 0
+
+	h.srv.q = &rankHookQuerier{
+		Querier: h.q,
+		onGetStats: func(userID int32, mode int16) {
+			if userID != 3 || mode != 0 {
+				return
+			}
+			mu.Lock()
+			statsCalls++
+			n := statsCalls
+			mu.Unlock()
+			if n == 1 {
+				close(toggle1Reloading)
+				<-toggle2Done
+			}
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		h.poll(alice, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	}()
+
+	<-toggle1Reloading
+	h.poll(alice, clientPacket(protocol.PacketSendPrivateMessage, msgPayload("!rank toggle", "BonsaiBot")))
+	close(toggle2Done)
+	wg.Wait()
+	h.poll(bob)
+
+	req := clientPacket(protocol.PacketUserStatsRequest, new(protocol.Writer).I32List([]int32{3}))
+	pkts := find(h.poll(bob, req), protocol.ServerUserStats)
+	if len(pkts) != 1 || readFullStats(t, pkts[0]).Rank != 1 {
+		t.Fatalf("after 2 toggles: %d pkts, rank=%d, want 1", len(pkts), readFullStats(t, pkts[0]).Rank)
 	}
 }

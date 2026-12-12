@@ -185,7 +185,7 @@ func (q *Queries) IncrementReplayViews(ctx context.Context, arg IncrementReplayV
 }
 
 const listLeaderboardByPP = `-- name: ListLeaderboardByPP :many
-SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM user_stats JOIN users ON users.id = user_stats.user_id
 WHERE user_stats.mode = $1
   AND user_stats.pp > 0
@@ -253,6 +253,7 @@ func (q *Queries) ListLeaderboardByPP(ctx context.Context, arg ListLeaderboardBy
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}
@@ -265,7 +266,7 @@ func (q *Queries) ListLeaderboardByPP(ctx context.Context, arg ListLeaderboardBy
 }
 
 const listLeaderboardByScore = `-- name: ListLeaderboardByScore :many
-SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM user_stats JOIN users ON users.id = user_stats.user_id
 WHERE user_stats.mode = $1
   AND user_stats.ranked_score > 0
@@ -334,6 +335,7 @@ func (q *Queries) ListLeaderboardByScore(ctx context.Context, arg ListLeaderboar
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}
@@ -388,7 +390,7 @@ func (q *Queries) ListUserStats(ctx context.Context, userID int32) ([]UserStat, 
 }
 
 const listUserStatsForRecalc = `-- name: ListUserStatsForRecalc :many
-SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT user_stats.user_id, user_stats.mode, user_stats.total_score, user_stats.ranked_score, user_stats.pp, user_stats.plays, user_stats.playtime, user_stats.accuracy, user_stats.max_combo, user_stats.total_hits, user_stats.replay_views, user_stats.xh_count, user_stats.x_count, user_stats.sh_count, user_stats.s_count, user_stats.a_count, user_stats.bancho_rank, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM user_stats JOIN users ON users.id = user_stats.user_id
 WHERE ($1::int IS NULL OR user_stats.user_id = $1::int)
   AND ($2::smallint IS NULL OR user_stats.mode = $2::smallint)
@@ -444,6 +446,7 @@ func (q *Queries) ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsF
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}

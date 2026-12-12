@@ -179,6 +179,7 @@ type User struct {
 	UpdatedAt               time.Time
 	BanchoUserID            *int32
 	HideOfficialLeaderboard bool
+	UseBanchoRank           bool
 }
 
 type UserStat struct {

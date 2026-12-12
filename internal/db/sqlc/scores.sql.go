@@ -299,7 +299,7 @@ func (q *Queries) GetScoreRank(ctx context.Context, arg GetScoreRankParams) (int
 }
 
 const getScoreWithDetails = `-- name: GetScoreWithDetails :one
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
 FROM scores
 JOIN users ON users.id = scores.user_id
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
@@ -352,6 +352,7 @@ func (q *Queries) GetScoreWithDetails(ctx context.Context, id int64) (GetScoreWi
 		&i.User.UpdatedAt,
 		&i.User.BanchoUserID,
 		&i.User.HideOfficialLeaderboard,
+		&i.User.UseBanchoRank,
 		&i.Beatmap.ID,
 		&i.Beatmap.SetID,
 		&i.Beatmap.Md5,
@@ -1010,7 +1011,7 @@ func (q *Queries) ListUserRecentScores(ctx context.Context, arg ListUserRecentSc
 }
 
 const listWebMapLeaderboard = `-- name: ListWebMapLeaderboard :many
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM scores JOIN users ON users.id = scores.user_id
 WHERE scores.map_md5 = $1
   AND scores.mode = $2
@@ -1099,6 +1100,7 @@ func (q *Queries) ListWebMapLeaderboard(ctx context.Context, arg ListWebMapLeade
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}

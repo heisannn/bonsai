@@ -54,3 +54,8 @@ LIMIT @max_rows;
 UPDATE users SET hide_official_leaderboard = NOT hide_official_leaderboard, updated_at = now()
 WHERE id = $1
 RETURNING hide_official_leaderboard;
+
+-- name: ToggleBanchoRank :one
+UPDATE users SET use_bancho_rank = NOT use_bancho_rank, updated_at = now()
+WHERE id = $1
+RETURNING use_bancho_rank;

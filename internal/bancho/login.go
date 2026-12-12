@@ -21,6 +21,7 @@ import (
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/ranking"
 )
 
 // wineAdapters is the adapter string osu! reports under Wine.
@@ -128,17 +129,15 @@ func (s *Server) incorrectCredentials() *loginError {
 		concat(protocol.Notification(s.cfg.Domain+": Incorrect credentials"), protocol.UserID(-1))}
 }
 
-func (s *Server) loadStats(ctx context.Context, userID int32, mode uint8, impersonated bool) (modeStats, error) {
-	st, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: userID, Mode: int16(mode)})
+func (s *Server) loadStats(ctx context.Context, player ranking.Player, mode uint8) (modeStats, error) {
+	st, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: player.ID, Mode: int16(mode)})
 	if err != nil && !isNoRows(err) {
 		return modeStats{}, fmt.Errorf("get user stats: %w", err)
 	}
-	rank := st.BanchoRank
-	if !impersonated || mode >= 4 {
-		rank, err = s.q.GetGlobalRank(ctx, sqlc.GetGlobalRankParams{UserID: userID, Mode: int16(mode)})
-		if err != nil && !isNoRows(err) {
-			return modeStats{}, fmt.Errorf("get global rank: %w", err)
-		}
+	st.UserID, st.Mode = player.ID, int16(mode)
+	rank, _, err := ranking.GlobalRank(ctx, s.q, s.official, s.logger, player, st)
+	if err != nil {
+		return modeStats{}, err
 	}
 	return modeStats{
 		RankedScore: st.RankedScore,
@@ -262,7 +261,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		return "", nil, fmt.Errorf("create session: %w", err)
 	}
 
-	stats, err := s.loadStats(ctx, user.ID, 0, user.BanchoUserID != nil)
+	stats, err := s.loadStats(ctx, ranking.PlayerFromUser(user), 0)
 	if err != nil {
 		return "", nil, err
 	}
@@ -281,7 +280,7 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 		Token: token, UserID: user.ID, Name: user.Name, SafeName: user.SafeName, Privileges: privs,
 		UTCOffset: req.UTCOffset, Country: country, Latitude: lat, Longitude: lon,
 		Stats: stats, BlockNonFriendDMs: req.PMPrivate, IsTourney: isTourney, BanchoUserID: user.BanchoUserID,
-		Friends: make(map[int32]struct{}, len(friendIDs)), JoinedChannels: map[string]struct{}{},
+		UseBanchoRank: user.UseBanchoRank, Friends: make(map[int32]struct{}, len(friendIDs)), JoinedChannels: map[string]struct{}{},
 		LoginTime: now, LastSeen: now,
 	}
 	if user.SilenceEnd != nil {

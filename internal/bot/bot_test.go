@@ -100,3 +100,53 @@ func TestMaxComboReplies(t *testing.T) {
 		}
 	}
 }
+
+type rankDB struct {
+	sqlc.Querier
+	enabled bool
+	toggles int
+}
+
+func (f *rankDB) ToggleBanchoRank(context.Context, int32) (bool, error) {
+	f.toggles++
+	f.enabled = !f.enabled
+	return f.enabled, nil
+}
+
+func (f *rankDB) GetUserByID(_ context.Context, id int32) (sqlc.User, error) {
+	return sqlc.User{ID: id, UseBanchoRank: f.enabled}, nil
+}
+
+func TestRankCommand(t *testing.T) {
+	db := &rankDB{}
+	b := Bot{DB: db, OfficialAvailable: true}
+	p := Player{ID: 3}
+	for _, tc := range []struct{ cmd, want string }{
+		{"!rank status", "Pseudo-Bancho ranking disabled."},
+		{"!rank toggle", "Pseudo-Bancho ranking enabled for vanilla modes"},
+		{"!RANK status", "Pseudo-Bancho ranking enabled for vanilla modes"},
+		{"!rank", "Usage: !rank toggle | status"},
+		{"!rank on", "Usage: !rank toggle | status"},
+		{"!help", "!rank toggle, !rank status"},
+	} {
+		if reply, err := b.Reply(t.Context(), p, tc.cmd); err != nil || !strings.Contains(reply, tc.want) {
+			t.Errorf("%s: %q, %v", tc.cmd, reply, err)
+		}
+	}
+	b.OfficialAvailable = false
+	if reply, err := b.Reply(t.Context(), p, "!rank status"); err != nil || !strings.Contains(reply, "no osu! API configured") {
+		t.Errorf("unconfigured: %q, %v", reply, err)
+	}
+	if reply, err := b.Reply(t.Context(), p, "!rank toggle"); err != nil || !strings.Contains(reply, "disabled") {
+		t.Errorf("toggle off: %q, %v", reply, err)
+	}
+	p.Impersonated = true
+	for _, cmd := range []string{"!rank toggle", "!rank status"} {
+		if reply, err := b.Reply(t.Context(), p, cmd); err != nil || reply != "Bancho impersonation accounts always use Bancho ranking." {
+			t.Errorf("impersonated %s: %q, %v", cmd, reply, err)
+		}
+	}
+	if db.toggles != 2 || db.enabled {
+		t.Fatalf("toggles = %d, enabled = %v", db.toggles, db.enabled)
+	}
+}

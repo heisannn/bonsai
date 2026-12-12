@@ -129,7 +129,7 @@ func (q *Queries) GetSession(ctx context.Context, token uuid.UUID) (BanchoSessio
 }
 
 const listOnlineSessions = `-- name: ListOnlineSessions :many
-SELECT bancho_sessions.token, bancho_sessions.user_id, bancho_sessions.client_version, bancho_sessions.client_hash, bancho_sessions.country, bancho_sessions.latitude, bancho_sessions.longitude, bancho_sessions.last_seen_at, bancho_sessions.created_at, bancho_sessions.mode, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
+SELECT bancho_sessions.token, bancho_sessions.user_id, bancho_sessions.client_version, bancho_sessions.client_hash, bancho_sessions.country, bancho_sessions.latitude, bancho_sessions.longitude, bancho_sessions.last_seen_at, bancho_sessions.created_at, bancho_sessions.mode, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank
 FROM bancho_sessions JOIN users ON users.id = bancho_sessions.user_id
 WHERE bancho_sessions.last_seen_at >= $1
 ORDER BY bancho_sessions.created_at
@@ -172,6 +172,7 @@ func (q *Queries) ListOnlineSessions(ctx context.Context, since time.Time) ([]Li
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}
@@ -184,7 +185,7 @@ func (q *Queries) ListOnlineSessions(ctx context.Context, since time.Time) ([]Li
 }
 
 const listOnlineUsers = `-- name: ListOnlineUsers :many
-SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard FROM users
+SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank FROM users
 WHERE EXISTS (
     SELECT 1 FROM bancho_sessions
     WHERE bancho_sessions.user_id = users.id AND bancho_sessions.last_seen_at > $1
@@ -214,6 +215,7 @@ func (q *Queries) ListOnlineUsers(ctx context.Context, since time.Time) ([]User,
 			&i.UpdatedAt,
 			&i.BanchoUserID,
 			&i.HideOfficialLeaderboard,
+			&i.UseBanchoRank,
 		); err != nil {
 			return nil, err
 		}

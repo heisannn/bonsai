@@ -86,6 +86,7 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 	s.hub.mu.Lock()
 	vanillaChanged := p.Mode != a.Mode
 	statsChanged := statsMode(p.Mode, p.Mods) != statsMode(a.Mode, mods)
+	player := p.rankPlayer()
 	s.hub.mu.Unlock()
 
 	var stats modeStats
@@ -94,7 +95,7 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 		if p.impersonated() {
 			s.syncBanchoModeOnce(ctx, p.UserID, *p.BanchoUserID, int16(mode))
 		}
-		if stats, err = s.loadStats(ctx, p.UserID, mode, p.impersonated()); err != nil {
+		if stats, err = s.loadStats(ctx, player, mode); err != nil {
 			return err
 		}
 	}
@@ -105,11 +106,15 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 	}
 
 	s.hub.mu.Lock()
-	defer s.hub.mu.Unlock()
 	p.Action, p.InfoText, p.MapMD5 = a.Action, a.InfoText, a.MapMD5
 	p.Mods, p.Mode, p.MapID = mods, a.Mode, a.MapID
 	if a.MapID > 0 || a.MapMD5 != "" {
 		p.LastMap = bot.Map{ID: a.MapID, MD5: a.MapMD5, Mode: a.Mode, Mods: mods}
+	}
+	if statsChanged && p.UseBanchoRank != player.UseBanchoRank {
+		s.hub.mu.Unlock()
+		s.syncUserRank(ctx, p.UserID)
+		return nil
 	}
 	if statsChanged {
 		p.Stats = stats
@@ -120,6 +125,7 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 			o.enqueue(pkt)
 		}
 	}
+	s.hub.mu.Unlock()
 	return nil
 }
 
@@ -309,8 +315,9 @@ func (s *Server) handleLogout(ctx context.Context, p *PlayerSession, _ []byte) e
 func (s *Server) handleRequestStatusUpdate(ctx context.Context, p *PlayerSession, _ []byte) error {
 	s.hub.mu.Lock()
 	mode := statsMode(p.Mode, p.Mods)
+	player := p.rankPlayer()
 	s.hub.mu.Unlock()
-	stats, err := s.loadStats(ctx, p.UserID, mode, p.impersonated())
+	stats, err := s.loadStats(ctx, player, mode)
 	if err != nil {
 		return err
 	}

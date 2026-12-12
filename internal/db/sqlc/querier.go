@@ -127,6 +127,7 @@ type Querier interface {
 	ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error)
 	SearchBeatmapsets(ctx context.Context, arg SearchBeatmapsetsParams) ([]Beatmapset, error)
 	SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error)
+	ToggleBanchoRank(ctx context.Context, id int32) (bool, error)
 	ToggleOfficialLeaderboard(ctx context.Context, id int32) (bool, error)
 	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
 	// A NULL expires_at keeps the current expiry.

@@ -64,7 +64,7 @@ func (q *Queries) ListFriendIDs(ctx context.Context, userID int32) ([]int32, err
 }
 
 const listFriendsWithMutual = `-- name: ListFriendsWithMutual :many
-SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard,
+SELECT users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, users.use_bancho_rank,
     EXISTS (
         SELECT 1 FROM friendships rev
         WHERE rev.user_id = f.friend_id AND rev.friend_id = f.user_id
@@ -101,6 +101,7 @@ func (q *Queries) ListFriendsWithMutual(ctx context.Context, userID int32) ([]Li
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
 			&i.User.HideOfficialLeaderboard,
+			&i.User.UseBanchoRank,
 			&i.Mutual,
 		); err != nil {
 			return nil, err

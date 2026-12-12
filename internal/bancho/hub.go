@@ -13,6 +13,7 @@ import (
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
 	"github.com/heisannn/bonsai/internal/bot"
+	"github.com/heisannn/bonsai/internal/ranking"
 )
 
 // modeStats is the leaderboard part of USER_STATS for the session's mode.
@@ -54,8 +55,9 @@ type PlayerSession struct {
 	Friends           map[int32]struct{}
 
 	// IsTourney marks a tournament-client session; a user may hold several.
-	IsTourney    bool
-	BanchoUserID *int32
+	IsTourney     bool
+	BanchoUserID  *int32
+	UseBanchoRank bool
 
 	LoginTime time.Time
 	LastSeen  time.Time
@@ -67,6 +69,10 @@ type PlayerSession struct {
 
 func (s *PlayerSession) restricted() bool   { return !s.Privileges.Has(auth.PrivUnrestricted) }
 func (s *PlayerSession) impersonated() bool { return s.BanchoUserID != nil }
+
+func (s *PlayerSession) rankPlayer() ranking.Player {
+	return ranking.Player{ID: s.UserID, Impersonated: s.impersonated(), UseBanchoRank: s.UseBanchoRank}
+}
 
 func (s *PlayerSession) enqueue(pkts ...[]byte) {
 	for _, p := range pkts {
@@ -137,20 +143,24 @@ type MatchState struct {
 // for tourney clients). ChannelState.Members is keyed by user, so a user stays
 // a member while any of their sessions has joined the channel.
 type Hub struct {
-	mu       sync.Mutex
-	byToken  map[uuid.UUID]*PlayerSession
-	byUserID map[int32][]*PlayerSession
-	channels map[string]*ChannelState
-	matches  map[int32]*MatchState
+	mu            sync.Mutex
+	byToken       map[uuid.UUID]*PlayerSession
+	byUserID      map[int32][]*PlayerSession
+	channels      map[string]*ChannelState
+	matches       map[int32]*MatchState
+	rankReloading map[int32]bool
+	rankDirty     map[int32]bool
 }
 
 // NewHub returns an empty Hub.
 func NewHub() *Hub {
 	return &Hub{
-		byToken:  map[uuid.UUID]*PlayerSession{},
-		byUserID: map[int32][]*PlayerSession{},
-		channels: map[string]*ChannelState{},
-		matches:  map[int32]*MatchState{},
+		byToken:       map[uuid.UUID]*PlayerSession{},
+		byUserID:      map[int32][]*PlayerSession{},
+		channels:      map[string]*ChannelState{},
+		matches:       map[int32]*MatchState{},
+		rankReloading: map[int32]bool{},
+		rankDirty:     map[int32]bool{},
 	}
 }
 

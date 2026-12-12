@@ -24,6 +24,7 @@ import (
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
+	"github.com/heisannn/bonsai/internal/ppy/ppytest"
 )
 
 type fakeDB struct {
@@ -786,6 +787,48 @@ func TestGetUser(t *testing.T) {
 		info.SyncedAt == nil || !info.SyncedAt.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)) ||
 		imp.Statistics.CountryRank != nil {
 		t.Fatalf("impersonation = %s", r.Body)
+	}
+}
+
+func TestGetUserPseudoBanchoRank(t *testing.T) {
+	h := newHarness(t)
+	fake := ppytest.New(t)
+	h.srv.official = fake.Client()
+	h.db.stats[[2]int32{3, 4}] = sqlc.UserStat{UserID: 3, Mode: 4, Pp: 15000}
+	stats := func(path string) api.UserStatistics {
+		t.Helper()
+		r := h.do(http.MethodGet, path, "")
+		h.mustStatus(r, http.StatusOK)
+		var u api.UserExtended
+		r.decode(&u)
+		return u.Statistics
+	}
+	rank := func(p *int32) int32 {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	estimatedRank, err := fake.Client().RankForPP(t.Context(), "osu", 5000, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		enabled         bool
+		path            string
+		global, country int32
+	}{
+		{false, "/api/v2/users/3/osu", 2, 1},
+		{true, "/api/v2/users/3/osu", estimatedRank, 0},
+		{true, "/api/v2/users/3/osu?variant=relax", 1, 1},
+	} {
+		u := h.db.users[3]
+		u.UseBanchoRank = tc.enabled
+		h.db.users[3] = u
+		st := stats(tc.path)
+		if rank(st.GlobalRank) != tc.global || rank(st.CountryRank) != tc.country {
+			t.Fatalf("%v %s: global %v country %v", tc.enabled, tc.path, rank(st.GlobalRank), rank(st.CountryRank))
+		}
 	}
 }
 

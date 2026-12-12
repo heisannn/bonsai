@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -244,4 +245,53 @@ func TestImpersonatedAuthByPresenceName(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "cookiezi|52310021") {
 		t.Fatalf("unexpected leaderboard body: %q", rec.Body.String())
 	}
+}
+
+func TestSubmitScorePseudoBanchoRank(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			fake := ppytest.New(t)
+			h := newHarness(t, fake.Configure)
+			u := h.db.users[1001]
+			u.UseBanchoRank = enabled
+			h.db.users[1001] = u
+			h.db.maps = append(h.db.maps, sqlc.Beatmap{ID: 3, SetID: 39804, Md5: rankedMD5, Filename: "ranked.osu", Version: "Ranked", Status: 2})
+			h.db.scores = []sqlc.Score{{ID: 99, MapMd5: rankedMD5, UserID: 1001, Mode: 0, Score: 1, Pp: 15000, Accuracy: 100, Status: 2, Grade: "X"}}
+			h.db.stats[[2]int32{1001, 0}] = sqlc.UserStat{UserID: 1001, Mode: 0, Pp: 15000, Accuracy: 100, Plays: 1}
+
+			rec := h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "S", passed: "True",
+				replay: bytes.Repeat([]byte{1}, 64)}))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d %q", rec.Code, rec.Body.String())
+			}
+			chart := overallChart(t, rec.Body.String())
+			if n := fake.CountRequests("/rankings/"); (n > 0) != enabled {
+				t.Fatalf("%d ranking requests", n)
+			}
+			wantBefore, wantAfter := "1", "1"
+			if enabled {
+				beforeRank, err := fake.Client().RankForPP(t.Context(), "osu", 15000, 0, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				afterRank, err := fake.Client().RankForPP(t.Context(), "osu", float64(mustAtoi(t, chart["ppAfter"])), 0, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantBefore, wantAfter = fmt.Sprint(beforeRank), fmt.Sprint(afterRank)
+			}
+			if chart["ppBefore"] != "15000" || chart["rankBefore"] != wantBefore || chart["rankAfter"] != wantAfter {
+				t.Fatalf("chart = %v", chart)
+			}
+		})
+	}
+}
+
+func mustAtoi(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

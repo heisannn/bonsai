@@ -86,6 +86,19 @@ func TestQueries(t *testing.T) {
 			t.Fatalf("saved hidden = %v, %v", saved.HideOfficialLeaderboard, err)
 		}
 	}
+	if u.UseBanchoRank {
+		t.Fatal("pseudo-Bancho rank should default to disabled")
+	}
+	for _, want := range []bool{true, false} {
+		enabled, err := q.ToggleBanchoRank(ctx, u.ID)
+		if err != nil || enabled != want {
+			t.Fatalf("toggle bancho rank = %v, %v, want %v", enabled, err, want)
+		}
+		saved, err := q.GetUserBySafeName(ctx, name)
+		if err != nil || saved.UseBanchoRank != want {
+			t.Fatalf("saved use_bancho_rank = %v, %v", saved.UseBanchoRank, err)
+		}
+	}
 	if err := q.CreateUserStats(ctx, sqlc.CreateUserStatsParams{UserID: u.ID, Modes: []int16{0, 1, 2, 3}}); err != nil {
 		t.Fatal(err)
 	}
