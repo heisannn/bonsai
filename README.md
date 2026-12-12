@@ -44,14 +44,15 @@ Go で実装する osu! stable 向けプライベートサーバーです。
 
 ## 必要環境
 
-- Go 1.27.4
-
-[mise](https://mise.jdx.dev/) を使用している場合は、以下で Go と [hk](https://hk.jdx.dev/)（Git hooks）をセットアップできます。
+[Nix](https://nixos.org/) と [devenv](https://devenv.sh/) をインストールし、リポジトリのルートで開発シェルを起動します。Go 1.27.4、Node.js、pnpm、Redocly CLI、[hk](https://hk.jdx.dev/) が使えます。
 
 ```bash
-mise install
-mise exec -- hk install --mise
+devenv shell
+pnpm --dir web install --frozen-lockfile
+hk install
 ```
+
+`hk install` は初回のみ実行します。Git フックも開発シェル内のツールを使うため、コミットとプッシュはシェル内で行ってください。Redocly CLI は初回実行時に pnpm が取得します。
 
 ## 起動
 

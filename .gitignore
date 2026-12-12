@@ -1,2 +1,7 @@
 .env
 /deploy/.tls/
+
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml

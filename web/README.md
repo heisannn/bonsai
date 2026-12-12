@@ -91,7 +91,7 @@ Runs the test suite.
 
 ### `pnpm generate`
 
-Regenerates `src/api/client.gen.ts` from `../docs/api/web` with [Orval](https://orval.dev). Needs `redocly` on `PATH` (`mise install`). `make generate` at the repository root runs it too.
+Regenerates `src/api/client.gen.ts` from `../docs/api/web` with [Orval](https://orval.dev). Run `devenv shell` at the repo root before entering `web/` to put `redocly` on `PATH`. `make generate` at the repository root runs it too.
 
 ## The `ssr` flip
 

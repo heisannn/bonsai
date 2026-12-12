@@ -1,4 +1,0 @@
-[tools]
-go = "1.27.4"
-hk = { version = "latest", workflow = "release.yml" }
-"npm:@redocly/cli" = "2.89.0"
