@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run on the OrbStack host. The probe omits score fields so no play is saved.
+# Run on the macOS host. The probe omits score fields so no play is saved.
 set -eu
 for scheme in http https; do
-    base="$scheme://osu.bonsai-dev.orb.local"
+    base="$scheme://osu.bonsai.test"
     headers=$(head -c 25000 /dev/zero | /usr/bin/curl --http1.1 -sS --max-time 10 \
         -H 'Expect: 100-continue' -F 'probe=@-' -D - -o /dev/null \
         "$base/web/osu-submit-modular-selector.php" \

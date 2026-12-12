@@ -4,7 +4,7 @@
   "description": "",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "NODE_EXTRA_CA_CERTS=\"${NODE_EXTRA_CA_CERTS:-${PORTLESS_STATE_DIR:-$HOME/.portless}/ca.pem}\" vite",
     "build": "vite build",
     "serve": "vite preview",
     "test": "vitest",

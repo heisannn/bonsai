@@ -40,7 +40,7 @@ The dev server runs on port 5173, the origin the Web API allows by default (`COR
 
 | Path    | Proxied to                                                                        |
 | ------- | --------------------------------------------------------------------------------- |
-| `/api`  | `BONSAI_API_URL` (default `https://api.bonsai-dev.orb.local`)                       |
+| `/api`  | `BONSAI_API_URL` (default `https://api.bonsai.test`)                       |
 | `/d/*`  | `BONSAI_OSU_URL` (default: `BONSAI_API_URL` with `api.` replaced by `osu.`), for `.osz` downloads |
 
 Set these in `web/.env.local` or the shell:

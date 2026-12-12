@@ -5,7 +5,7 @@ import solid from '@solidjs/vite-plugin';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', 'BONSAI_');
-  const apiTarget = env.BONSAI_API_URL || 'https://api.bonsai-dev.orb.local';
+  const apiTarget = env.BONSAI_API_URL || 'https://api.bonsai.test';
   const osuTarget =
     env.BONSAI_OSU_URL || apiTarget.replace('://api.', '://osu.');
   return {
@@ -21,9 +21,9 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/api': { target: apiTarget, changeOrigin: true, secure: false },
+        '/api': { target: apiTarget, changeOrigin: true },
         // A plain '/d' prefix would also capture app routes like /dashboard.
-        '^/d/': { target: osuTarget, changeOrigin: true, secure: false },
+        '^/d/': { target: osuTarget, changeOrigin: true },
       },
     },
     optimizeDeps: { exclude: ['@ui-sdk/core'] },

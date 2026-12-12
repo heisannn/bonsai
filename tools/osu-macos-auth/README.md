@@ -1,7 +1,7 @@
 # osu!stable macOS / Wine compatibility patch
 
 Sikarugir（Wine 11.0）上の osu!stable を、bonsai のローカル開発サーバー
-（`-devserver bonsai-dev.orb.local`）で動かすためのクライアント側パッチです。
+（`-devserver bonsai.test`）で動かすためのクライアント側パッチです。
 
 修正対象の2つ:
 

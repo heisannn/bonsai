@@ -3,7 +3,7 @@ PROD_COMPOSE := docker compose -f compose.yaml -f compose.prod.yaml
 OSU_APP ?= $(HOME)/Applications/Sikarugir/osu-stable.app
 OSU_PLIST := $(OSU_APP)/Contents/Info.plist
 OSU_DIR := $(OSU_APP)/Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/osu!
-DEV_DOMAIN ?= bonsai-dev.orb.local
+DEV_DOMAIN ?= bonsai.test
 PROD_DOMAIN ?= cactus.foundation
 
 .PHONY: help up down logs ps prod-up prod-down prod-logs prod-ps dev official client-local client-prod client-official client-status generate lint test recalc
@@ -11,7 +11,8 @@ PROD_DOMAIN ?= cactus.foundation
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: ## Build and start local bonsai server (OrbStack *.bonsai.orb.local HTTPS)
+up: ## Build and start local bonsai server (Colima HTTPS)
+	@test -s deploy/.tls/server-key.pem && openssl x509 -in deploy/.tls/server.pem -checkend 0 -noout >/dev/null || { echo 'Run sh deploy/local-cert.sh first' >&2; exit 1; }
 	$(COMPOSE) up -d --build --wait
 
 down: ## Stop local bonsai server containers

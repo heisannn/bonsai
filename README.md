@@ -59,10 +59,19 @@ mise exec -- hk install --mise
 docker compose up --build
 ```
 
-### OrbStack で osu! stable に接続する場合
+### macOS と Colima で osu! stable に接続する場合
 
-`make up` で起動し、osu! stable に `-devserver bonsai-dev.orb.local` を指定します。
+Colima を起動し、初回のみ次を実行します。Portless の CA が信頼済みなら最初の行は不要です。Portless のプロキシは起動しません。
 
-ローカル環境では OrbStack と Caddy の間に HAProxy を置きます。HTTPS では OrbStack がすでに `100 Continue` を返すため、HAProxy が `Expect` ヘッダーを取り除き、Caddy からの二重応答を防ぎます。HTTP では Caddy が応答します。
+```sh
+npx --yes portless@0.19.0 trust
+sh deploy/local-cert.sh
+sudo sh deploy/local-ports.sh
+make dev
+```
+
+`make dev` は起動後に osu! stable の接続先を `-devserver bonsai.test` に設定します。次回からは `make up` で起動できます。Caddy が HTTP と HTTPS の両方を受け付けます。証明書の有効期間は180日です。更新時は `sh deploy/local-cert.sh` を再実行し、`docker compose -f compose.yaml -f compose.local.yaml restart proxy` で読み直します。
+
+`local-ports.sh` は `/etc/hosts` に開発用ホストを追加し、launchd で 127.0.0.1 の 80・443 番を 8080・8443 番に転送します。`make down` 後も転送設定は残るため、不要になったら `sudo sh deploy/local-ports.sh remove` で解除します。通常の `docker compose up` と本番環境にはこの設定は不要です。
 
 `sh deploy/check-continue.sh` でスコアを保存せずに送信経路を確認できます。HTTP と HTTPS の両方で、送信時の `100 200` と続くヘルスチェックの `200` が表示されれば正常です。

@@ -1,0 +1,6 @@
+import Caddyfile
+
+https://*.bonsai.test {
+	tls /etc/caddy/tls/server.pem /etc/caddy/tls/server-key.pem
+	import routes
+}

@@ -1,36 +1,18 @@
-# Local OrbStack override for connecting osu! stable (-devserver bonsai-dev.orb.local)
-# over standard HTTPS (443) and HTTP (80) with automatic *.orb.local DNS & TLS,
-# avoiding any host port 443 conflict (e.g. Tailscale) and avoiding collision
-# with OrbStack's automatic <service>.bonsai.orb.local domains (osu, assets).
-# Usage:
-#   docker compose -f compose.yaml -f compose.local.yaml up -d --build
+# Colima forwards these ports to the host loopback interface.
 services:
   bancho:
-    environment:
-      DOMAIN: ${DOMAIN:-bonsai-dev.orb.local}
-
+    environment: &local-domain
+      DOMAIN: bonsai.test
   osu:
-    environment:
-      DOMAIN: ${DOMAIN:-bonsai-dev.orb.local}
-
+    environment: *local-domain
   api:
-    environment:
-      DOMAIN: ${DOMAIN:-bonsai-dev.orb.local}
-
+    environment: *local-domain
   proxy:
     ports: !override
-      - "${PROXY_PORT:-8080}:80"
-    environment:
-      DOMAIN: ${DOMAIN:-bonsai-dev.orb.local}
-
-  # Handle Expect before Caddy's HTTP server can emit a second 100 Continue.
-  orbstack:
-    image: haproxy:3.2-alpine
-    restart: unless-stopped
-    depends_on:
-      - proxy
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    environment: *local-domain
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]
     volumes:
-      - ./deploy/haproxy.local.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
-    labels:
-      dev.orbstack.domains: "c.bonsai-dev.orb.local,ce.bonsai-dev.orb.local,c4.bonsai-dev.orb.local,c5.bonsai-dev.orb.local,c6.bonsai-dev.orb.local,osu.bonsai-dev.orb.local,b.bonsai-dev.orb.local,a.bonsai-dev.orb.local,assets.bonsai-dev.orb.local,api.bonsai-dev.orb.local"
-      dev.orbstack.http-port: "8080"
+      - ./deploy/Caddyfile.local:/etc/caddy/Caddyfile.local:ro
+      - ./deploy/.tls:/etc/caddy/tls:ro
