@@ -49,19 +49,21 @@ func TestMapCommands(t *testing.T) {
 			t.Errorf("%s: %s, %v", cmd, reply, err)
 		}
 	}
+	db.status = 0
+	reply, err := b.Reply(t.Context(), p, "!pp 98.5%")
+	if err != nil || !strings.Contains(reply, "98.39% FC estimate:") || strings.HasSuffix(reply, " 0.00pp") {
+		t.Errorf("unranked beatmap: %q, %v", reply, err)
+	}
 	if db.recent != (sqlc.GetLatestPlayParams{UserID: 123, Mode: 4}) {
 		t.Fatalf("recent: %+v", db.recent)
 	}
 }
 
-func TestUnrankedPP(t *testing.T) {
+func TestUnrankedModsPP(t *testing.T) {
 	db := &fakeDB{status: 2}
 	b := Bot{DB: db}
 	p := Player{Map: Map{ID: 77}}
-	for _, mod := range []mods.Mods{mods.AT, mods.CN, mods.TP, mods.V2, mods.RD, 0} {
-		if mod == 0 {
-			db.status = 0
-		}
+	for _, mod := range []mods.Mods{mods.AT, mods.CN, mods.TP, mods.V2, mods.RD} {
 		p.Map.Mods = int32(mod)
 		text, err := b.Reply(t.Context(), p, "!pp 98.5%")
 		if err != nil || !strings.HasPrefix(text, "0pp:") {

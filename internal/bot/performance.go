@@ -29,8 +29,8 @@ func (b Bot) performance(ctx context.Context, p Player, args []string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if !scoring.HasLeaderboard(bm.Status) || !scoring.RankedMods(p.Map.Mods) {
-		return "0pp: this beatmap or mod combination does not award pp.", nil
+	if !scoring.RankedMods(p.Map.Mods) {
+		return "0pp: this mod combination does not award pp.", nil
 	}
 	raw, err := b.Files.Read(ctx, bm)
 	if err != nil {
