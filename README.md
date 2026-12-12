@@ -58,3 +58,11 @@ mise exec -- hk install --mise
 ```bash
 docker compose up --build
 ```
+
+### OrbStack で osu! stable に接続する場合
+
+`make up` で起動し、osu! stable に `-devserver bonsai-dev.orb.local` を指定します。
+
+ローカル環境では OrbStack と Caddy の間に HAProxy を置きます。HTTPS では OrbStack がすでに `100 Continue` を返すため、HAProxy が `Expect` ヘッダーを取り除き、Caddy からの二重応答を防ぎます。HTTP では Caddy が応答します。
+
+`sh deploy/check-continue.sh` でスコアを保存せずに送信経路を確認できます。HTTP と HTTPS の両方で、送信時の `100 200` と続くヘルスチェックの `200` が表示されれば正常です。

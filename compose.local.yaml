@@ -22,6 +22,15 @@ services:
       - "${PROXY_PORT:-8080}:80"
     environment:
       DOMAIN: ${DOMAIN:-bonsai-dev.orb.local}
+
+  # Handle Expect before Caddy's HTTP server can emit a second 100 Continue.
+  orbstack:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    depends_on:
+      - proxy
+    volumes:
+      - ./deploy/haproxy.local.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
     labels:
       dev.orbstack.domains: "c.bonsai-dev.orb.local,ce.bonsai-dev.orb.local,c4.bonsai-dev.orb.local,c5.bonsai-dev.orb.local,c6.bonsai-dev.orb.local,osu.bonsai-dev.orb.local,b.bonsai-dev.orb.local,a.bonsai-dev.orb.local,assets.bonsai-dev.orb.local,api.bonsai-dev.orb.local"
-      dev.orbstack.http-port: "80"
+      dev.orbstack.http-port: "8080"
