@@ -206,3 +206,121 @@ func TestTooComplex(t *testing.T) {
 		t.Errorf("rejection took %v", d)
 	}
 }
+
+func TestEstimateFC(t *testing.T) {
+	for mode, name := range []string{"osu", "taiko", "catch", "mania"} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "maps", name, "diffcalc-test.osu"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		perfect, err := EstimateFC(raw, mode, 0, 100)
+		if err != nil || !(perfect.Total > 0) {
+			t.Fatalf("%s perfect: %v, %v", name, perfect.Total, err)
+		}
+		estimate, err := EstimateFC(raw, mode, 0, 98.5)
+		if err != nil || !(estimate.Total > 0 && estimate.Total <= perfect.Total) {
+			t.Errorf("%s: %v vs %v, %v", name, estimate.Total, perfect.Total, err)
+		}
+		if _, err := EstimateFC(raw, mode, 0, 1); !errors.Is(err, ErrImpossibleFC) {
+			t.Errorf("%s impossible FC: %v", name, err)
+		}
+	}
+}
+
+func TestFitJudgements(t *testing.T) {
+	var s ScoreParams
+	if acc := fitJudgements(&s, 100, 100, 100, 0.985); acc != 98.5 || s.N300 != 98 || s.N100 != 1 || s.N50 != 1 {
+		t.Fatalf("98.5%%: %v %+v", acc, s)
+	}
+	for _, mode := range []int{ModeOsu, ModeMania} {
+		for n := 1; n <= 12; n++ {
+			attainable := map[int]bool{0: true}
+			for range n {
+				next := map[int]bool{}
+				for sum := range attainable {
+					for _, points := range []int{1, 2, 4, 6} {
+						if mode == ModeOsu && points == 4 {
+							continue
+						}
+						next[sum+points] = true
+					}
+				}
+				attainable = next
+			}
+			for target := 17; target <= 100; target++ {
+				score := ScoreParams{Mode: mode}
+				got := fitJudgements(&score, n, n, n, float64(target)/100)
+				points := score.N50 + 2*score.N100 + 4*score.NKatu + 6*(score.N300+score.NGeki)
+				if score.N50+score.N100+score.NKatu+score.N300+score.NGeki != n || got != 100*float64(points)/float64(6*n) {
+					t.Fatalf("inconsistent %v %+v", got, score)
+				}
+				for possible := range attainable {
+					if math.Abs(100*float64(possible)/float64(6*n)-float64(target))+1e-9 < math.Abs(got-float64(target)) {
+						t.Fatalf("mode %d notes %d target %d: %v", mode, n, target, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPerfectEstimate(t *testing.T) {
+	for mode, name := range []string{"osu", "taiko", "catch", "mania"} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "maps", name, "diffcalc-test.osu"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range []mods.Mods{mods.PF, mods.SD | mods.PF} {
+			perfect, err := EstimateFC(raw, mode, m, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := EstimateFC(raw, mode, m, 98.5)
+			if err != nil || got.Accuracy != 100 || got.Total != perfect.Total {
+				t.Errorf("%s +%d: got %v%% %vpp, want 100%% %vpp: %v", name, m, got.Accuracy, got.Total, perfect.Total, err)
+			}
+		}
+	}
+}
+
+func TestMaxComboEstimates(t *testing.T) {
+	raw, err := os.ReadFile("testdata/maps/osu/repeat-slider.osu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slider, err := EstimateFC(raw, ModeOsu, 0, 33.33)
+	if err != nil || slider.Accuracy != 100 || slider.Difficulty.MaxCombo != 36 {
+		t.Fatalf("repeat slider: %+v %v", slider, err)
+	}
+	// One circle can lose accuracy, but the slider must remain a 300.
+	mixed := append(raw, []byte("\n128,128,5000,1,0,0:0:0:0:\n")...)
+	for _, tc := range []struct {
+		mods         mods.Mods
+		target, want float64
+	}{
+		{0, 33.33, 100 * 7.0 / 12},
+		{mods.SD, 66.67, 100 * 8.0 / 12},
+		{mods.SD | mods.PF, 66.67, 100},
+	} {
+		got, err := EstimateFC(mixed, ModeOsu, tc.mods, tc.target)
+		if err != nil || got.Accuracy != tc.want || got.Difficulty.MaxCombo != 37 {
+			t.Errorf("%+v: got %+v %v", tc, got, err)
+		}
+	}
+}
+
+func TestSpinnerEstimates(t *testing.T) {
+	for _, tc := range []struct {
+		duration int
+		m        mods.Mods
+		want     float64
+	}{
+		{50, 0, 100}, {450, 0, 100.0 / 3}, {1000, 0, 100.0 / 6}, {1000, mods.SO, 100}, {450, mods.EZ, 100},
+	} {
+		raw := fmt.Appendf(nil, "osu file format v14\n[Difficulty]\nOverallDifficulty:5\n[HitObjects]\n256,192,1000,8,0,%d,0:0:0:0:\n", 1000+tc.duration)
+		got, err := EstimateFC(raw, ModeOsu, tc.m, 17)
+		if err != nil || got.Accuracy != tc.want {
+			t.Errorf("%+v: got %v%% %v", tc, got.Accuracy, err)
+		}
+	}
+}

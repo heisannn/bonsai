@@ -142,6 +142,7 @@ func TestShutdownRunsInReverseDependencyOrder(t *testing.T) {
 type stubQuerier struct{ sqlc.Querier }
 
 func (stubQuerier) DeleteStaleSessions(context.Context, time.Time) (int64, error) { return 0, nil }
+func (stubQuerier) UsernameExists(context.Context, string) (bool, error)          { return false, nil }
 func (stubQuerier) ListChannels(context.Context) ([]sqlc.Channel, error)          { return nil, nil }
 func (stubQuerier) DeleteExpiredWebSessions(context.Context) (int64, error)       { return 0, nil }
 

@@ -16,6 +16,7 @@ const difficultyMultiplier = 0.018
 type DifficultyAttributes struct {
 	StarRating float64
 	MaxCombo   int
+	Notes      int
 }
 
 // CalculateDifficulty runs ManiaDifficultyCalculator on bm with m applied.
@@ -58,6 +59,7 @@ func CalculateDifficulty(bm *beatmap.Beatmap, m mods.Mods) (attrs DifficultyAttr
 	return DifficultyAttributes{
 		StarRating: s.DifficultyValue() * difficultyMultiplier,
 		MaxCombo:   maxCombo,
+		Notes:      len(objects),
 	}
 }
 

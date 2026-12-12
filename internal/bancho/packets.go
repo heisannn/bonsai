@@ -9,6 +9,7 @@ import (
 
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
+	"github.com/heisannn/bonsai/internal/bot"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 )
 
@@ -41,22 +42,20 @@ var packetTable = map[uint16]packetSpec{
 	protocol.PacketToggleBlockNonFriendDMs: {false, (*Server).handleToggleBlockNonFriendDMs},
 }
 
-// dispatch runs one packet. Unknown packets are skipped; handler errors are
-// logged so one bad packet does not drop the rest of the request.
-func (s *Server) dispatch(ctx context.Context, p *PlayerSession, f protocol.Frame) {
+// dispatch returns false once the session has been removed from the hub.
+func (s *Server) dispatch(ctx context.Context, p *PlayerSession, f protocol.Frame) bool {
 	spec, ok := packetTable[f.ID]
-	if !ok {
-		return
-	}
 	s.hub.mu.Lock()
+	active := s.hub.byToken[p.Token] == p
 	allowed := spec.restricted || !p.restricted()
 	s.hub.mu.Unlock()
-	if !allowed {
-		return
+	if !active || !ok || !allowed {
+		return active
 	}
 	if err := spec.handle(s, ctx, p, f.Payload); err != nil {
 		s.logger.Warn("packet handler", "packet", protocol.ClientPacketNames[f.ID], "user_id", p.UserID, "err", err)
 	}
+	return true
 }
 
 // Mod bits that move a player onto the relax/autopilot leaderboards.
@@ -109,6 +108,9 @@ func (s *Server) handleChangeAction(ctx context.Context, p *PlayerSession, paylo
 	defer s.hub.mu.Unlock()
 	p.Action, p.InfoText, p.MapMD5 = a.Action, a.InfoText, a.MapMD5
 	p.Mods, p.Mode, p.MapID = mods, a.Mode, a.MapID
+	if a.MapID > 0 || a.MapMD5 != "" {
+		p.LastMap = bot.Map{ID: a.MapID, MD5: a.MapMD5, Mode: a.Mode, Mods: mods}
+	}
 	if statsChanged {
 		p.Stats = stats
 	}
@@ -131,7 +133,7 @@ func cleanMessage(text string) string {
 
 func (s *Server) silencedLocked(p *PlayerSession) bool { return p.SilenceEnd.After(s.now()) }
 
-func (s *Server) handlePublicMessage(_ context.Context, p *PlayerSession, payload []byte) error {
+func (s *Server) handlePublicMessage(ctx context.Context, p *PlayerSession, payload []byte) error {
 	r := protocol.NewReader(payload)
 	m := protocol.ReadMessage(r)
 	if r.Err() != nil {
@@ -148,6 +150,10 @@ func (s *Server) handlePublicMessage(_ context.Context, p *PlayerSession, payloa
 		return nil
 	}
 	if _, joined := p.JoinedChannels[c.Name]; !joined || !canAccess(p.Privileges, c.WritePriv) {
+		return nil
+	}
+	if bot.Recognizes(text) {
+		s.botReplyLocked(ctx, p, text)
 		return nil
 	}
 	pkt := protocol.SendMessage(protocol.Message{Sender: p.Name, Text: text, Recipient: c.Name, SenderID: p.UserID})
@@ -176,6 +182,11 @@ func (s *Server) handlePrivateMessage(ctx context.Context, p *PlayerSession, pay
 	s.hub.mu.Lock()
 	if s.silencedLocked(p) {
 		s.hub.mu.Unlock()
+		return nil
+	}
+	if targetSafe == s.chatBot.SafeName {
+		defer s.hub.mu.Unlock()
+		s.botReplyLocked(ctx, p, text)
 		return nil
 	}
 	var targets []*PlayerSession
@@ -375,6 +386,10 @@ func (s *Server) enqueueUsers(p *PlayerSession, ids []int32, build func(*PlayerS
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
 	for _, id := range ids {
+		if id == s.chatBot.UserID {
+			p.enqueue(build(s.chatBot))
+			continue
+		}
 		if ss := s.hub.byUserID[id]; ss != nil && id != p.UserID && !ss[0].restricted() {
 			p.enqueue(build(ss[0]))
 		}
@@ -404,6 +419,7 @@ func (s *Server) handleUserPresenceRequest(_ context.Context, p *PlayerSession, 
 func (s *Server) handleUserPresenceRequestAll(_ context.Context, p *PlayerSession, _ []byte) error {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
+	p.enqueue(s.chatBot.presencePacket())
 	for _, o := range s.hub.sessionsLocked() {
 		if o.UserID != p.UserID && !o.restricted() {
 			p.enqueue(o.presencePacket())

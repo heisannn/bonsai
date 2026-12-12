@@ -134,7 +134,7 @@ func (s *Server) GetScores(c *echo.Context, params osuapi.GetScoresParams) error
 	var entries []leaderboardEntry
 	fromOfficial := false
 	if !params.S {
-		if s.canFetchOfficialLeaderboard(mode, params.V) {
+		if !user.HideOfficialLeaderboard && s.canFetchOfficialLeaderboard(mode, params.V) {
 			official, err := s.fetchOfficialLeaderboard(ctx, bm.ID, mode, params.V, mods)
 			if err == nil {
 				entries, fromOfficial = official, true
@@ -220,7 +220,7 @@ func (s *Server) personalBest(ctx context.Context, user sqlc.User, md5 string, m
 	case !isNotFound(err):
 		return personalBest{}, false, err
 	}
-	if !impersonated(user, mode) {
+	if user.HideOfficialLeaderboard || !impersonated(user, mode) {
 		return pb, found, nil
 	}
 	b, err := s.q.GetBanchoBestScoreByMap(ctx, sqlc.GetBanchoBestScoreByMapParams{UserID: user.ID, MapMd5: md5, Mode: mode})

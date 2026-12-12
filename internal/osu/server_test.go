@@ -1441,6 +1441,13 @@ func TestGetScoresOfficialStaysLocal(t *testing.T) {
 		N300: 1800, Status: 2, PlayedAt: time.Unix(1717000000, 0)}}
 	localBoard := "2|false|129891|39804|1|0|" + scoresHeader + fmt.Sprintf(local, 1) + "\n" + fmt.Sprintf(local, 1)
 
+	u := h.db.users[1001]
+	u.HideOfficialLeaderboard = true
+	h.db.users[1001] = u
+	expect(t, h.get(scoresURL(mapMD5, mapFilename, "")), http.StatusOK, localBoard)
+	u.HideOfficialLeaderboard = false
+	h.db.users[1001] = u
+
 	// Friends and country need a user token, so they stay local.
 	for _, v := range []string{"v=3", "v=4"} {
 		expect(t, h.get(strings.Replace(scoresURL(mapMD5, mapFilename, ""), "v=1", v, 1)), http.StatusOK, localBoard)

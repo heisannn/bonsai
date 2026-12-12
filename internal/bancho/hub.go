@@ -12,6 +12,7 @@ import (
 
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
+	"github.com/heisannn/bonsai/internal/bot"
 )
 
 // modeStats is the leaderboard part of USER_STATS for the session's mode.
@@ -44,6 +45,7 @@ type PlayerSession struct {
 	Mods     int32
 	Mode     uint8
 	MapID    int32
+	LastMap  bot.Map
 	Stats    modeStats
 
 	AwayMessage       string

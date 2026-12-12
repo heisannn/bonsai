@@ -73,6 +73,19 @@ func TestQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if u.HideOfficialLeaderboard {
+		t.Fatal("official leaderboard should default to enabled")
+	}
+	for _, want := range []bool{true, false} {
+		hidden, err := q.ToggleOfficialLeaderboard(ctx, u.ID)
+		if err != nil || hidden != want {
+			t.Fatalf("toggle = %v, %v, want %v", hidden, err, want)
+		}
+		saved, err := q.GetUserBySafeName(ctx, name)
+		if err != nil || saved.HideOfficialLeaderboard != want {
+			t.Fatalf("saved hidden = %v, %v", saved.HideOfficialLeaderboard, err)
+		}
+	}
 	if err := q.CreateUserStats(ctx, sqlc.CreateUserStatsParams{UserID: u.ID, Modes: []int16{0, 1, 2, 3}}); err != nil {
 		t.Fatal(err)
 	}
@@ -271,6 +284,21 @@ func TestWebAPIQueries(t *testing.T) {
 	}
 	if best, err := q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{UserID: local.ID, Mode: 0, MaxRows: 10}); err != nil || len(best) != 1 {
 		t.Fatalf("ListUserBestScoresWithMaps = %+v, %v", best, err)
+	}
+
+	latest, err := q.CreateScore(ctx, sqlc.CreateScoreParams{MapMd5: md5, UserID: local.ID, Grade: "F", Score: 42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := sqlc.GetLatestPlayParams{UserID: local.ID}
+	if r, err := q.GetLatestPlay(ctx, params); err != nil || r.Score.ID != latest.ID || r.BeatmapID != setID || r.Title != "t" {
+		t.Fatalf("latest before update: %+v, %v", r, err)
+	}
+	if err := q.UpsertBeatmap(ctx, sqlc.UpsertBeatmapParams{ID: setID, SetID: setID, Md5: uuid.NewString()[:32], Filename: "f.osu", Version: "v", Status: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := q.GetLatestPlay(ctx, params); err != nil || r.Score.ID != latest.ID || r.BeatmapID != 0 || r.Score.Grade != "F" {
+		t.Fatalf("latest after update: %+v, %v", r, err)
 	}
 
 	// Registration relies on these constraint names to report a lost race.

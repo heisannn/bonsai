@@ -17,6 +17,7 @@ import (
 	banchoapi "github.com/heisannn/bonsai/internal/api/bancho"
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
+	"github.com/heisannn/bonsai/internal/bot"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
 	"github.com/heisannn/bonsai/internal/ppy"
@@ -330,6 +331,10 @@ func (s *Server) login(ctx context.Context, body []byte, params banchoapi.PostBa
 	}
 	write(protocol.FriendsList(friendIDs), protocol.SilenceEnd(silence), p.presencePacket(), p.statsPacket())
 
+	if s.chatBot.Name != bot.Name {
+		write(protocol.Notification("Server commands: DM " + s.chatBot.Name + " (!help). BonsaiBot is a player."))
+	}
+	write(s.chatBot.presencePacket(), s.chatBot.statsPacket())
 	for _, o := range s.hub.sessionsLocked() {
 		if o.UserID != user.ID && !o.restricted() {
 			write(o.presencePacket(), o.statsPacket())

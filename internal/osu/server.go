@@ -24,6 +24,7 @@ import (
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/scoring"
 )
 
 // SessionTTL is how recently a bancho session must have been seen for the
@@ -194,14 +195,14 @@ const timeFormat = "2006-01-02 15:04:05"
 // Server-side ranked status (bancho.py RankedStatus).
 const (
 	statusPending   int16 = 0
-	statusRanked    int16 = 2
-	statusApproved  int16 = 3
+	statusRanked          = scoring.Ranked
+	statusApproved        = scoring.Approved
 	statusQualified int16 = 4
-	statusLoved     int16 = 5
+	statusLoved           = scoring.Loved
 )
 
 func hasLeaderboard(status int16) bool {
-	return status == statusRanked || status == statusApproved || status == statusLoved
+	return scoring.HasLeaderboard(status)
 }
 
 func awardsRankedScore(status int16) bool {

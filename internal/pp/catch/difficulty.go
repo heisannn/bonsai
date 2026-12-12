@@ -18,8 +18,9 @@ const (
 
 // DifficultyAttributes is CatchDifficultyAttributes.
 type DifficultyAttributes struct {
-	StarRating float64
-	MaxCombo   int
+	StarRating   float64
+	MaxCombo     int
+	TinyDroplets int
 }
 
 // diffObject is CatchDifficultyHitObject.
@@ -54,17 +55,21 @@ func CalculateDifficulty(bm *beatmap.Beatmap, m mods.Mods) DifficultyAttributes 
 		movement.Process(o)
 	}
 
+	combo, tiny := objectCounts(objects)
 	return DifficultyAttributes{
-		StarRating: math.Sqrt(movement.DifficultyValue()) * difficultyMultiplier,
-		MaxCombo:   maxCombo(objects),
+		TinyDroplets: tiny,
+		StarRating:   math.Sqrt(movement.DifficultyValue()) * difficultyMultiplier,
+		MaxCombo:     combo,
 	}
 }
 
-func maxCombo(objects []*catchObject) int {
-	n := 0
+func objectCounts(objects []*catchObject) (n, tiny int) {
 	count := func(o *catchObject) {
-		if o.kind == kindFruit || o.kind == kindDroplet {
+		switch o.kind {
+		case kindFruit, kindDroplet:
 			n++
+		case kindTinyDroplet:
+			tiny++
 		}
 	}
 	for _, o := range objects {
@@ -73,7 +78,7 @@ func maxCombo(objects []*catchObject) int {
 			count(nested)
 		}
 	}
-	return n
+	return n, tiny
 }
 
 func createDiffObjects(objects []*catchObject, diff beatmap.Difficulty, clockRate float64) []*diffObject {

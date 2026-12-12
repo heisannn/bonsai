@@ -25,6 +25,7 @@ import (
 	"github.com/heisannn/bonsai/internal/pp/beatmap"
 	ppmods "github.com/heisannn/bonsai/internal/pp/mods"
 	"github.com/heisannn/bonsai/internal/ppy"
+	"github.com/heisannn/bonsai/internal/scoring"
 )
 
 // Score status values (see the scores table).
@@ -406,10 +407,6 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	}, "\n"))
 }
 
-// unrankedMods award no pp. Relax and autopilot stay ranked: they have their
-// own pp-ordered modes.
-const unrankedMods = ppmods.AT | ppmods.CN | ppmods.TP | ppmods.V2 | ppmods.RD
-
 // ppScore is what pp is calculated from, whether the score is being
 // submitted or recalculated from the scores table.
 type ppScore struct {
@@ -457,7 +454,7 @@ var errNoBeatmap = errors.New("pp: .osu file unavailable")
 // called only when the score can earn pp. A score that is invalid for the
 // beatmap is worth 0 and returned with an error describing why.
 func scorePP(p ppScore, load func() (*beatmap.Beatmap, error)) (float64, error) {
-	if ppmods.Mods(uint32(p.mods)).HasAny(unrankedMods) {
+	if !scoring.RankedMods(p.mods) {
 		return 0, nil
 	}
 	if min(p.n300, p.n100, p.n50, p.ngeki, p.nkatu, p.nmiss, p.maxCombo) < 0 {

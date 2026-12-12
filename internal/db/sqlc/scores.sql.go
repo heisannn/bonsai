@@ -175,6 +175,66 @@ func (q *Queries) GetBestScore(ctx context.Context, arg GetBestScoreParams) (Sco
 	return i, err
 }
 
+const getLatestPlay = `-- name: GetLatestPlay :one
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, coalesce(b.id, 0)::int AS beatmap_id,
+       coalesce(b.version, '')::text AS version, coalesce(bs.artist, '')::text AS artist,
+       coalesce(bs.title, '')::text AS title
+FROM scores
+LEFT JOIN beatmaps b ON b.md5 = scores.map_md5
+LEFT JOIN beatmapsets bs ON bs.id = b.set_id
+WHERE scores.user_id = $1 AND scores.mode = $2
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT 1
+`
+
+type GetLatestPlayParams struct {
+	UserID int32
+	Mode   int16
+}
+
+type GetLatestPlayRow struct {
+	Score     Score
+	BeatmapID int32
+	Version   string
+	Artist    string
+	Title     string
+}
+
+// A beatmap update can replace the MD5 without removing historical plays.
+func (q *Queries) GetLatestPlay(ctx context.Context, arg GetLatestPlayParams) (GetLatestPlayRow, error) {
+	row := q.db.QueryRow(ctx, getLatestPlay, arg.UserID, arg.Mode)
+	var i GetLatestPlayRow
+	err := row.Scan(
+		&i.Score.ID,
+		&i.Score.MapMd5,
+		&i.Score.UserID,
+		&i.Score.Mode,
+		&i.Score.Score,
+		&i.Score.Pp,
+		&i.Score.Accuracy,
+		&i.Score.MaxCombo,
+		&i.Score.Mods,
+		&i.Score.N300,
+		&i.Score.N100,
+		&i.Score.N50,
+		&i.Score.Nmiss,
+		&i.Score.Nkatu,
+		&i.Score.Ngeki,
+		&i.Score.Grade,
+		&i.Score.Perfect,
+		&i.Score.Passed,
+		&i.Score.Status,
+		&i.Score.ClientFlags,
+		&i.Score.PlayedAt,
+		&i.Score.OnlineChecksum,
+		&i.BeatmapID,
+		&i.Version,
+		&i.Artist,
+		&i.Title,
+	)
+	return i, err
+}
+
 const getScore = `-- name: GetScore :one
 SELECT id, map_md5, user_id, mode, score, pp, accuracy, max_combo, mods, n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags, played_at, online_checksum FROM scores WHERE id = $1
 `
@@ -239,7 +299,7 @@ func (q *Queries) GetScoreRank(ctx context.Context, arg GetScoreRankParams) (int
 }
 
 const getScoreWithDetails = `-- name: GetScoreWithDetails :one
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard, beatmaps.id, beatmaps.set_id, beatmaps.md5, beatmaps.filename, beatmaps.version, beatmaps.mode, beatmaps.status, beatmaps.cs, beatmaps.od, beatmaps.ar, beatmaps.hp, beatmaps.stars, beatmaps.bpm, beatmaps.length_sec, beatmaps.plays, beatmaps.passes, beatmaps.last_update, beatmapsets.id, beatmapsets.artist, beatmapsets.title, beatmapsets.creator, beatmapsets.status, beatmapsets.has_video, beatmapsets.last_update
 FROM scores
 JOIN users ON users.id = scores.user_id
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
@@ -291,6 +351,7 @@ func (q *Queries) GetScoreWithDetails(ctx context.Context, id int64) (GetScoreWi
 		&i.User.CreatedAt,
 		&i.User.UpdatedAt,
 		&i.User.BanchoUserID,
+		&i.User.HideOfficialLeaderboard,
 		&i.Beatmap.ID,
 		&i.Beatmap.SetID,
 		&i.Beatmap.Md5,
@@ -949,7 +1010,7 @@ func (q *Queries) ListUserRecentScores(ctx context.Context, arg ListUserRecentSc
 }
 
 const listWebMapLeaderboard = `-- name: ListWebMapLeaderboard :many
-SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+SELECT scores.id, scores.map_md5, scores.user_id, scores.mode, scores.score, scores.pp, scores.accuracy, scores.max_combo, scores.mods, scores.n300, scores.n100, scores.n50, scores.nmiss, scores.nkatu, scores.ngeki, scores.grade, scores.perfect, scores.passed, scores.status, scores.client_flags, scores.played_at, scores.online_checksum, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
 FROM scores JOIN users ON users.id = scores.user_id
 WHERE scores.map_md5 = $1
   AND scores.mode = $2
@@ -1037,6 +1098,7 @@ func (q *Queries) ListWebMapLeaderboard(ctx context.Context, arg ListWebMapLeade
 			&i.User.CreatedAt,
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
+			&i.User.HideOfficialLeaderboard,
 		); err != nil {
 			return nil, err
 		}

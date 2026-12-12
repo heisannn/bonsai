@@ -19,6 +19,7 @@ import (
 	banchoapi "github.com/heisannn/bonsai/internal/api/bancho"
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
+	"github.com/heisannn/bonsai/internal/bot"
 	"github.com/heisannn/bonsai/internal/config"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/ppy"
@@ -41,6 +42,7 @@ type Server struct {
 	logger   *slog.Logger
 	official *ppy.Client
 	hub      *Hub
+	chatBot  *PlayerSession
 	now      func() time.Time
 
 	sweepMu   sync.Mutex
@@ -56,14 +58,23 @@ var (
 // NewServer returns a Server with no channels loaded; call LoadChannels.
 // official reads osu.ppy.sh for impersonation logins; nil disables them.
 func NewServer(q sqlc.Querier, cfg config.Config, logger *slog.Logger, official *ppy.Client) *Server {
-	return &Server{q: q, cfg: cfg, logger: logger, official: official, hub: NewHub(), now: time.Now}
+	return &Server{q: q, cfg: cfg, logger: logger, official: official, hub: NewHub(), chatBot: newChatBot(bot.Name), now: time.Now}
 }
 
 // Hub exposes the in-memory state.
 func (s *Server) Hub() *Hub { return s.hub }
 
-// LoadChannels reads the channel list from the database.
+// LoadChannels initializes chat before the server starts accepting logins.
 func (s *Server) LoadChannels(ctx context.Context) error {
+	// Preserve the existing player's name and DM routing on older installations.
+	taken, err := s.q.UsernameExists(ctx, auth.SafeName(bot.Name))
+	if err != nil {
+		return fmt.Errorf("check bot name: %w", err)
+	}
+	if taken {
+		// Registration disallows dots, so this alias cannot belong to a player.
+		s.chatBot = newChatBot("Bonsai.Bot")
+	}
 	rows, err := s.q.ListChannels(ctx)
 	if err != nil {
 		return fmt.Errorf("list channels: %w", err)
@@ -237,7 +248,9 @@ func (s *Server) poll(ctx context.Context, token uuid.UUID, body []byte) []byte 
 		s.logger.Warn("malformed packet stream", "user_id", p.UserID, "err", err)
 	}
 	for _, f := range frames {
-		s.dispatch(ctx, p, f)
+		if !s.dispatch(ctx, p, f) {
+			break
+		}
 	}
 
 	s.hub.mu.Lock()

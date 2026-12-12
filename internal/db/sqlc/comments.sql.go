@@ -126,7 +126,7 @@ func (q *Queries) ListComments(ctx context.Context, arg ListCommentsParams) ([]L
 }
 
 const listWebComments = `-- name: ListWebComments :many
-SELECT comments.id, comments.target_id, comments.target_type, comments.user_id, comments.time_ms, comments.comment, comments.colour, comments.created_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id
+SELECT comments.id, comments.target_id, comments.target_type, comments.user_id, comments.time_ms, comments.comment, comments.colour, comments.created_at, users.id, users.name, users.safe_name, users.email, users.pw_bcrypt, users.privileges, users.country, users.silence_end, users.created_at, users.updated_at, users.bancho_user_id, users.hide_official_leaderboard
 FROM comments JOIN users ON users.id = comments.user_id
 WHERE comments.target_type = $1 AND comments.target_id = $2
   AND ((users.privileges & 1) = 1 OR $3::bool OR users.id = $4::int)
@@ -184,6 +184,7 @@ func (q *Queries) ListWebComments(ctx context.Context, arg ListWebCommentsParams
 			&i.User.CreatedAt,
 			&i.User.UpdatedAt,
 			&i.User.BanchoUserID,
+			&i.User.HideOfficialLeaderboard,
 		); err != nil {
 			return nil, err
 		}

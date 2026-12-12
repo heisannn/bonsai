@@ -13,7 +13,7 @@ import (
 const createImpersonationUser = `-- name: CreateImpersonationUser :one
 INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country, bancho_user_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard
 `
 
 type CreateImpersonationUserParams struct {
@@ -49,6 +49,7 @@ func (q *Queries) CreateImpersonationUser(ctx context.Context, arg CreateImperso
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }
@@ -56,7 +57,7 @@ func (q *Queries) CreateImpersonationUser(ctx context.Context, arg CreateImperso
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (name, safe_name, email, pw_bcrypt, privileges, country)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard
 `
 
 type CreateUserParams struct {
@@ -90,6 +91,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }
@@ -106,7 +108,7 @@ func (q *Queries) EmailExists(ctx context.Context, email string) (bool, error) {
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE email = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -124,12 +126,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE id = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUserByID(ctx context.Context, id int32) (User, error) {
@@ -147,12 +150,13 @@ func (q *Queries) GetUserByID(ctx context.Context, id int32) (User, error) {
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }
 
 const getUserBySafeName = `-- name: GetUserBySafeName :one
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE safe_name = $1
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard FROM users WHERE safe_name = $1
 `
 
 func (q *Queries) GetUserBySafeName(ctx context.Context, safeName string) (User, error) {
@@ -170,12 +174,13 @@ func (q *Queries) GetUserBySafeName(ctx context.Context, safeName string) (User,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users WHERE id = ANY($1::int[]) ORDER BY id
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard FROM users WHERE id = ANY($1::int[]) ORDER BY id
 `
 
 func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, error) {
@@ -199,6 +204,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, erro
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.BanchoUserID,
+			&i.HideOfficialLeaderboard,
 		); err != nil {
 			return nil, err
 		}
@@ -211,7 +217,7 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, ids []int32) ([]User, erro
 }
 
 const searchUsers = `-- name: SearchUsers :many
-SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id FROM users
+SELECT id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard FROM users
 WHERE (privileges & 1) = 1
   AND (name ILIKE $1 OR safe_name ILIKE $1)
 ORDER BY id ASC
@@ -244,6 +250,7 @@ func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]Use
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.BanchoUserID,
+			&i.HideOfficialLeaderboard,
 		); err != nil {
 			return nil, err
 		}
@@ -255,10 +262,23 @@ func (q *Queries) SearchUsers(ctx context.Context, arg SearchUsersParams) ([]Use
 	return items, nil
 }
 
+const toggleOfficialLeaderboard = `-- name: ToggleOfficialLeaderboard :one
+UPDATE users SET hide_official_leaderboard = NOT hide_official_leaderboard, updated_at = now()
+WHERE id = $1
+RETURNING hide_official_leaderboard
+`
+
+func (q *Queries) ToggleOfficialLeaderboard(ctx context.Context, id int32) (bool, error) {
+	row := q.db.QueryRow(ctx, toggleOfficialLeaderboard, id)
+	var hide_official_leaderboard bool
+	err := row.Scan(&hide_official_leaderboard)
+	return hide_official_leaderboard, err
+}
+
 const updateImpersonationUser = `-- name: UpdateImpersonationUser :one
 UPDATE users SET name = $2, country = $3, bancho_user_id = $4, updated_at = now()
 WHERE id = $1
-RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id
+RETURNING id, name, safe_name, email, pw_bcrypt, privileges, country, silence_end, created_at, updated_at, bancho_user_id, hide_official_leaderboard
 `
 
 type UpdateImpersonationUserParams struct {
@@ -288,6 +308,7 @@ func (q *Queries) UpdateImpersonationUser(ctx context.Context, arg UpdateImperso
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.BanchoUserID,
+		&i.HideOfficialLeaderboard,
 	)
 	return i, err
 }

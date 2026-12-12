@@ -183,3 +183,15 @@ JOIN users ON users.id = scores.user_id
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
 JOIN beatmapsets ON beatmapsets.id = beatmaps.set_id
 WHERE scores.id = $1;
+
+-- name: GetLatestPlay :one
+-- A beatmap update can replace the MD5 without removing historical plays.
+SELECT sqlc.embed(scores), coalesce(b.id, 0)::int AS beatmap_id,
+       coalesce(b.version, '')::text AS version, coalesce(bs.artist, '')::text AS artist,
+       coalesce(bs.title, '')::text AS title
+FROM scores
+LEFT JOIN beatmaps b ON b.md5 = scores.map_md5
+LEFT JOIN beatmapsets bs ON bs.id = b.set_id
+WHERE scores.user_id = @user_id AND scores.mode = @mode
+ORDER BY scores.played_at DESC, scores.id DESC
+LIMIT 1;

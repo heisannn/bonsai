@@ -8,6 +8,7 @@ import (
 
 	"github.com/heisannn/bonsai/internal/auth"
 	"github.com/heisannn/bonsai/internal/bancho/protocol"
+	"github.com/heisannn/bonsai/internal/bot"
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/impersonate"
 	"github.com/heisannn/bonsai/internal/ppy"
@@ -36,6 +37,9 @@ func (s *Server) impersonationUser(ctx context.Context, req loginRequest, target
 		return sqlc.User{}, nil, loginRejected("bancho-unavailable", "Could not reach osu.ppy.sh; try again later."), nil
 	}
 
+	if name := auth.SafeName(bu.Username); name == s.chatBot.SafeName || name == auth.SafeName(bot.Name) {
+		return sqlc.User{}, nil, loginRejected("reserved-name", "That name is reserved for BonsaiBot."), nil
+	}
 	country := strings.ToUpper(strings.TrimSpace(bu.CountryCode))
 	if !protocol.KnownCountry(country) {
 		country = "XX"

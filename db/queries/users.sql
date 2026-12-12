@@ -49,3 +49,8 @@ WHERE (privileges & 1) = 1
   AND (name ILIKE @pattern OR safe_name ILIKE @pattern)
 ORDER BY id ASC
 LIMIT @max_rows;
+
+-- name: ToggleOfficialLeaderboard :one
+UPDATE users SET hide_official_leaderboard = NOT hide_official_leaderboard, updated_at = now()
+WHERE id = $1
+RETURNING hide_official_leaderboard;

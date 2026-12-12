@@ -51,6 +51,8 @@ type Querier interface {
 	GetCountryRank(ctx context.Context, arg GetCountryRankParams) (int32, error)
 	// Rank among unrestricted local users by pp; 0 when the user has no pp.
 	GetGlobalRank(ctx context.Context, arg GetGlobalRankParams) (int32, error)
+	// A beatmap update can replace the MD5 without removing historical plays.
+	GetLatestPlay(ctx context.Context, arg GetLatestPlayParams) (GetLatestPlayRow, error)
 	GetLatestSessionByUser(ctx context.Context, userID int32) (BanchoSession, error)
 	GetScore(ctx context.Context, id int64) (Score, error)
 	// 1-based position of a score among unrestricted best scores on the same map.
@@ -125,6 +127,7 @@ type Querier interface {
 	ScoreExistsByChecksum(ctx context.Context, onlineChecksum string) (bool, error)
 	SearchBeatmapsets(ctx context.Context, arg SearchBeatmapsetsParams) ([]Beatmapset, error)
 	SearchUsers(ctx context.Context, arg SearchUsersParams) ([]User, error)
+	ToggleOfficialLeaderboard(ctx context.Context, id int32) (bool, error)
 	TouchSession(ctx context.Context, token uuid.UUID) (int64, error)
 	// A NULL expires_at keeps the current expiry.
 	TouchWebSession(ctx context.Context, arg TouchWebSessionParams) error

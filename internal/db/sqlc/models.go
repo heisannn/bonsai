@@ -167,17 +167,18 @@ type Score struct {
 }
 
 type User struct {
-	ID           int32
-	Name         string
-	SafeName     string
-	Email        string
-	PwBcrypt     string
-	Privileges   int32
-	Country      string
-	SilenceEnd   *time.Time
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	BanchoUserID *int32
+	ID                      int32
+	Name                    string
+	SafeName                string
+	Email                   string
+	PwBcrypt                string
+	Privileges              int32
+	Country                 string
+	SilenceEnd              *time.Time
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+	BanchoUserID            *int32
+	HideOfficialLeaderboard bool
 }
 
 type UserStat struct {

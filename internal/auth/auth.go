@@ -95,7 +95,7 @@ func VerifyPasswordMD5(md5Hex, bcryptHash string) bool {
 // DisallowedNames and DisallowedPasswords are rejected at registration.
 // Names compare by SafeName; passwords compare lowercased.
 var (
-	DisallowedNames     = []string{"peppy", "bancho", "banchobot", "mrekk", "vaxei", "btmc", "cookiezi"}
+	DisallowedNames     = []string{"peppy", "bancho", "banchobot", "bonsaibot", "mrekk", "vaxei", "btmc", "cookiezi"}
 	DisallowedPasswords = []string{"password", "abc123", "12345678", "123456789", "qwertyuiop", "11111111"}
 )
 

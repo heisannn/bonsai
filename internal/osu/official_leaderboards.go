@@ -15,6 +15,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/heisannn/bonsai/internal/osufile"
 	"github.com/heisannn/bonsai/internal/ppy"
 )
 
@@ -235,7 +236,7 @@ func (s *Server) getOfficialReplay(c *echo.Context, mode int16, scoreID int64) e
 		s.logger.Warn("official replay invalid", "mode", modeName, "score_id", scoreID, "err", err)
 		return c.NoContent(http.StatusNotFound)
 	}
-	if err := writeFileAtomic(s.officialReplayDir(), name, frames); err != nil {
+	if err := osufile.WriteFileAtomic(s.officialReplayDir(), name, frames); err != nil {
 		s.logger.Warn("caching official replay failed", "mode", modeName, "score_id", scoreID, "err", err)
 	}
 	return c.Blob(http.StatusOK, "application/octet-stream", frames)

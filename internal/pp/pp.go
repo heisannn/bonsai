@@ -123,6 +123,10 @@ func CalculatePerformanceFromBeatmap(bm *beatmap.Beatmap, score ScoreParams) (re
 	defer recoverInto(&err)
 
 	d := difficulty(bm, score.Mode, score.Mods)
+	return performance(bm, score, d), nil
+}
+
+func performance(bm *beatmap.Beatmap, score ScoreParams, d DifficultyResult) (res PerformanceResult) {
 	res.Difficulty = d
 	switch score.Mode {
 	case ModeOsu:
@@ -154,7 +158,7 @@ func CalculatePerformanceFromBeatmap(bm *beatmap.Beatmap, score ScoreParams) (re
 		})
 		res.Mania, res.Total = &p, p.Total
 	}
-	return res, nil
+	return res
 }
 
 func checkMode(bm *beatmap.Beatmap, mode int) error {

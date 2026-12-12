@@ -458,6 +458,7 @@ func TestLoginSuccessSequence(t *testing.T) {
 		protocol.ServerProtocolVersion, protocol.ServerUserID, protocol.ServerPrivileges, protocol.ServerNotification,
 		protocol.ServerChannelInfo, protocol.ServerChannelInfo, protocol.ServerChannelInfoEnd, protocol.ServerMainMenuIcon,
 		protocol.ServerFriendsList, protocol.ServerSilenceEnd, protocol.ServerUserPresence, protocol.ServerUserStats,
+		protocol.ServerUserPresence, protocol.ServerUserStats,
 	}
 	if !slices.Equal(ids(fs), want) {
 		t.Fatalf("packets = %v\nwant      %v", ids(fs), want)
@@ -501,7 +502,7 @@ func TestLoginAnnouncesToOthers(t *testing.T) {
 	h := newHarness(t)
 	alice := h.mustLogin("alice")
 	_, fs := h.login("bob smith", nil)
-	if n := len(find(fs, protocol.ServerUserPresence)); n != 2 {
+	if n := len(find(fs, protocol.ServerUserPresence)); n != 3 {
 		t.Fatalf("bob sees %d presences", n)
 	}
 	got := h.poll(alice)
@@ -784,7 +785,7 @@ func TestPresenceAndStatsRequests(t *testing.T) {
 	if got := h.poll(alice, clientPacket(protocol.PacketUserPresenceRequest, list)); !slices.Equal(ids(got), []uint16{protocol.ServerUserPresence}) {
 		t.Fatalf("presence request = %v", ids(got))
 	}
-	if got := h.poll(alice, clientPacket(protocol.PacketUserPresenceRequestAll, new(protocol.Writer).I32(0))); !slices.Equal(ids(got), []uint16{protocol.ServerUserPresence}) {
+	if got := h.poll(alice, clientPacket(protocol.PacketUserPresenceRequestAll, new(protocol.Writer).I32(0))); !slices.Equal(ids(got), []uint16{protocol.ServerUserPresence, protocol.ServerUserPresence}) {
 		t.Fatalf("presence all = %v", ids(got))
 	}
 	if got := h.poll(alice, clientPacket(protocol.PacketPing, nil), clientPacket(protocol.PacketReceiveUpdates, new(protocol.Writer).I32(1))); len(got) != 0 {
@@ -1175,7 +1176,7 @@ func TestTourneyConcurrentLogins(t *testing.T) {
 		t.Fatalf("/online lists referee %d times:\n%s", c, rec.Body)
 	}
 	_, fs := h.login("alice", nil)
-	if n := len(find(fs, protocol.ServerUserPresence)); n != 3 {
+	if n := len(find(fs, protocol.ServerUserPresence)); n != 4 {
 		t.Fatalf("alice sees %d presences", n)
 	}
 	h.poll(t1)

@@ -187,6 +187,22 @@ func TestGetScoresShowsBanchoPersonalBest(t *testing.T) {
 		strings.NewReader(fmt.Sprintf(`{"Filenames":[%q],"Ids":[]}`, mapFilename)))
 	expect(t, h.do(info), http.StatusOK, "0|129891|39804|"+mapMD5+"|1|XH|N|N|N")
 
+	user := h.db.users[heartzID]
+	user.HideOfficialLeaderboard = true
+	h.db.users[heartzID] = user
+	lines = strings.Split(h.get(impersonatedScoresURL(mapMD5)).Body.String(), "\n")
+	if !strings.HasPrefix(lines[4], "2|Heartz|1000|") {
+		t.Fatalf("hidden official PB: %q", lines[4])
+	}
+	h.db.scores[1].Status = 1
+	lines = strings.Split(h.get(impersonatedScoresURL(mapMD5)).Body.String(), "\n")
+	if lines[4] != "" {
+		t.Fatalf("expected empty PB, got %q", lines[4])
+	}
+	h.db.scores[1].Status = 2
+	user.HideOfficialLeaderboard = false
+	h.db.users[heartzID] = user
+
 	// A better local play takes over, with its replay.
 	h.db.scores[1].Score = 80_000_000
 	lines = strings.Split(h.get(impersonatedScoresURL(mapMD5)).Body.String(), "\n")
