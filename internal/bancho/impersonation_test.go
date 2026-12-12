@@ -72,7 +72,7 @@ func (f *fakeQuerier) UpdateUserStats(_ context.Context, p sqlc.UpdateUserStatsP
 	return nil
 }
 
-func (f *fakeQuerier) ListUserBestScores(context.Context, sqlc.ListUserBestScoresParams) ([]sqlc.Score, error) {
+func (f *fakeQuerier) ListUserPPScores(context.Context, sqlc.ListUserPPScoresParams) ([]sqlc.Score, error) {
 	return nil, nil
 }
 

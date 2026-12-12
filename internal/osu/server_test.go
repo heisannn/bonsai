@@ -2,7 +2,6 @@ package osu
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -370,7 +369,7 @@ func (f *fakeDB) CreateScore(_ context.Context, p sqlc.CreateScoreParams) (sqlc.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	sc := sqlc.Score{ID: int64(len(f.scores) + 1_000_000), MapMd5: p.MapMd5, UserID: p.UserID, Mode: p.Mode,
-		Score: p.Score, Pp: p.Pp, Accuracy: p.Accuracy, MaxCombo: p.MaxCombo, Mods: p.Mods, N300: p.N300,
+		Score: p.Score, Pp: p.Pp, PpCalculated: p.PpCalculated, Accuracy: p.Accuracy, MaxCombo: p.MaxCombo, Mods: p.Mods, N300: p.N300,
 		N100: p.N100, N50: p.N50, Nmiss: p.Nmiss, Nkatu: p.Nkatu, Ngeki: p.Ngeki, Grade: p.Grade,
 		Perfect: p.Perfect, Passed: p.Passed, Status: p.Status, ClientFlags: p.ClientFlags,
 		OnlineChecksum: p.OnlineChecksum, PlayedAt: time.Now()}
@@ -378,7 +377,7 @@ func (f *fakeDB) CreateScore(_ context.Context, p sqlc.CreateScoreParams) (sqlc.
 	return sc, nil
 }
 
-func (f *fakeDB) ListUserBestScores(_ context.Context, p sqlc.ListUserBestScoresParams) ([]sqlc.Score, error) {
+func (f *fakeDB) ListUserPPScores(_ context.Context, p sqlc.ListUserPPScoresParams) ([]sqlc.Score, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	status := map[string]int16{}
@@ -387,12 +386,14 @@ func (f *fakeDB) ListUserBestScores(_ context.Context, p sqlc.ListUserBestScores
 	}
 	var out []sqlc.Score
 	for _, sc := range f.scores {
-		if st := status[sc.MapMd5]; sc.UserID == p.UserID && sc.Mode == p.Mode && sc.Status == 2 && (st == 2 || st == 3) {
+		if st := status[sc.MapMd5]; sc.UserID == p.UserID && sc.Mode == p.Mode && sc.Passed && (st == 2 || st == 3) {
 			out = append(out, sc)
 		}
 	}
-	slices.SortStableFunc(out, func(a, b sqlc.Score) int { return cmp.Compare(b.Pp, a.Pp) })
-	return out[:min(len(out), int(p.MaxRows))], nil
+	if p.AllPasses {
+		return out, nil
+	}
+	return preservedScores(out, p.MaxRows), nil
 }
 
 func (f *fakeDB) ScoreExistsByChecksum(_ context.Context, sum string) (bool, error) {
@@ -982,8 +983,8 @@ func TestSubmitScore(t *testing.T) {
 		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
 		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:|onlineScoreId:%d\n"+
 		"chartId:overall|chartUrl:https://example.com/u/1001|chartName:Overall Ranking|"+
-		"rankBefore:|rankAfter:1|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
-		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:99.6|ppBefore:|ppAfter:2|achievements-new:", sc.ID)
+		"rankBefore:|rankAfter:|rankedScoreBefore:|rankedScoreAfter:52310021|totalScoreBefore:|totalScoreAfter:52310021|"+
+		"maxComboBefore:|maxComboAfter:2385|accuracyBefore:|accuracyAfter:|ppBefore:|ppAfter:|achievements-new:", sc.ID)
 	if rec.Body.String() != want {
 		t.Fatalf("chart\n got %q\nwant %q", rec.Body.String(), want)
 	}

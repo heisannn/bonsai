@@ -64,13 +64,12 @@ func better(a, b BestScore) int {
 }
 
 const (
-	bonusPPMax       = 416.6667
+	bonusPPMax       = 417 - 1.0/3
 	bonusPPDecay     = 0.995
 	bonusPPMaxScores = 1000
 )
 
-// BonusPP computes osu!'s bonus pp for n distinct ranked beatmap scores:
-// 416.6667 * (1 - 0.995^min(1000, n)).
+// BonusPP counts preserved ranked scores before deduplication by beatmap.
 func BonusPP(n int64) float64 {
 	if n <= 0 {
 		return 0
@@ -146,7 +145,7 @@ func Recalculate(ctx context.Context, q sqlc.Querier, api *ppy.Client, logger *s
 	if err != nil {
 		return Stats{}, fmt.Errorf("list bancho best scores: %w", err)
 	}
-	local, err := q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: userID, Mode: mode, MaxRows: bestScoreLimit})
+	local, err := q.ListUserPPScores(ctx, sqlc.ListUserPPScoresParams{UserID: userID, Mode: mode, MaxRows: 1000})
 	if err != nil {
 		return Stats{}, fmt.Errorf("list local best scores: %w", err)
 	}

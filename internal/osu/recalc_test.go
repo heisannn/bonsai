@@ -79,6 +79,7 @@ func (f *fakeDB) UpdateScorePP(_ context.Context, p sqlc.UpdateScorePPParams) er
 	for i := range f.scores {
 		if f.scores[i].ID == p.ID {
 			f.scores[i].Pp = p.Pp
+			f.scores[i].PpCalculated = p.PpCalculated
 		}
 	}
 	return nil
@@ -221,7 +222,7 @@ func TestRecalculateAllModes(t *testing.T) {
 		}
 	}
 	for mode := range int16(4) {
-		best, _ := h.db.ListUserBestScores(t.Context(), sqlc.ListUserBestScoresParams{UserID: 1001, Mode: mode, MaxRows: 1000})
+		best, _ := h.db.ListUserPPScores(t.Context(), sqlc.ListUserPPScoresParams{UserID: 1001, Mode: mode, MaxRows: 1000})
 		wantAcc, wantPP := weightedAccPP(best)
 		got := h.db.stats[[2]int32{1001, int32(mode)}]
 		want := lifetimeStats
@@ -269,7 +270,7 @@ func TestRecalculatePromotesRelaxBestByPP(t *testing.T) {
 	if second.Status != scoreBest || first.Status != scoreSubmitted {
 		t.Fatalf("statuses first %d second %d", first.Status, second.Status)
 	}
-	wantAcc, wantPP := weightedAccPP([]sqlc.Score{second})
+	wantAcc, wantPP := weightedAccPP([]sqlc.Score{second, first})
 	if st := h.db.stats[[2]int32{1001, 4}]; st.Pp != wantPP || st.Accuracy != wantAcc || st.Pp == 0 {
 		t.Fatalf("stats %+v, want pp %d acc %v", st, wantPP, wantAcc)
 	}
@@ -282,10 +283,10 @@ func TestRecalculateDryRun(t *testing.T) {
 	for _, current := range []bool{false, true} {
 		h, first, second := relaxScenario(t)
 		if current {
-			// Only a dry run that sees the old best demoted finds nothing to change.
+			// The simulated pp updates should leave these stats unchanged.
 			second.Pp = wantPP(t, mustRead(t, "maps/osu/diffcalc-test.osu"), second)
 			st := h.db.stats[[2]int32{1001, 4}]
-			st.Accuracy, st.Pp = weightedAccPP([]sqlc.Score{second})
+			st.Accuracy, st.Pp = weightedAccPP([]sqlc.Score{second, first})
 			h.db.stats[[2]int32{1001, 4}] = st
 		}
 		scores, stats := h.db.snapshot()

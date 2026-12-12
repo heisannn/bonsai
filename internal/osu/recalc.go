@@ -14,6 +14,8 @@ import (
 
 	"github.com/heisannn/bonsai/internal/db/sqlc"
 	"github.com/heisannn/bonsai/internal/pp/beatmap"
+	"github.com/heisannn/bonsai/internal/pp/mods"
+	"github.com/heisannn/bonsai/internal/scoring"
 )
 
 // RecalcOptions selects what Recalculate rewrites. Nil filters match everything.
@@ -52,7 +54,7 @@ func (s *Server) Recalculate(ctx context.Context, opts RecalcOptions) (RecalcRep
 	srv := s
 	if opts.DryRun {
 		cp := *s
-		cp.q = &dryRunQuerier{Querier: s.q, pp: map[int64]float64{}, status: map[int64]int16{}}
+		cp.q = &dryRunQuerier{Querier: s.q, pp: map[int64]sqlc.UpdateScorePPParams{}}
 		srv = &cp
 	}
 	var r RecalcReport
@@ -115,10 +117,11 @@ func (s *Server) recalcBeatmapScores(ctx context.Context, rows []sqlc.ListScores
 		if err != nil {
 			s.logger.Warn("pp: score not calculated", "score_id", sc.ID, "beatmap_id", bm.ID, "mode", sc.Mode, "err", err)
 		}
-		if pp == sc.Pp {
+		calculated := err == nil && scoring.RankedMods(sc.Mods)
+		if pp == sc.Pp && calculated == sc.PpCalculated {
 			continue
 		}
-		if err := s.q.UpdateScorePP(ctx, sqlc.UpdateScorePPParams{ID: sc.ID, Pp: pp}); err != nil {
+		if err := s.q.UpdateScorePP(ctx, sqlc.UpdateScorePPParams{ID: sc.ID, Pp: pp, PpCalculated: calculated}); err != nil {
 			return updated, true, err
 		}
 		updated++
@@ -215,22 +218,18 @@ func chunkBy[T any](items []T, same func(a, b T) bool) iter.Seq[[]T] {
 type dryRunQuerier struct {
 	sqlc.Querier
 
-	mu     sync.Mutex
-	pp     map[int64]float64
-	status map[int64]int16
+	mu sync.Mutex
+	pp map[int64]sqlc.UpdateScorePPParams
 }
 
 func (d *dryRunQuerier) UpdateScorePP(_ context.Context, p sqlc.UpdateScorePPParams) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.pp[p.ID] = p.Pp
+	d.pp[p.ID] = p
 	return nil
 }
 
-func (d *dryRunQuerier) UpdateScoreStatus(_ context.Context, p sqlc.UpdateScoreStatusParams) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.status[p.ID] = p.Status
+func (d *dryRunQuerier) UpdateScoreStatus(context.Context, sqlc.UpdateScoreStatusParams) error {
 	return nil
 }
 
@@ -242,10 +241,7 @@ func (d *dryRunQuerier) apply(sc sqlc.Score) sqlc.Score {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if pp, ok := d.pp[sc.ID]; ok {
-		sc.Pp = pp
-	}
-	if st, ok := d.status[sc.ID]; ok {
-		sc.Status = st
+		sc.Pp, sc.PpCalculated = pp.Pp, pp.PpCalculated
 	}
 	return sc
 }
@@ -258,45 +254,61 @@ func (d *dryRunQuerier) ListScoresForBestRecalc(ctx context.Context, p sqlc.List
 	return scores, err
 }
 
-// ListUserBestScores reads every stored best score, then applies the
-// recorded pp and best-score changes before ranking.
-func (d *dryRunQuerier) ListUserBestScores(ctx context.Context, p sqlc.ListUserBestScoresParams) ([]sqlc.Score, error) {
+// Apply simulated pp updates before limiting the candidate list.
+func (d *dryRunQuerier) ListUserPPScores(ctx context.Context, p sqlc.ListUserPPScoresParams) ([]sqlc.Score, error) {
 	limit := p.MaxRows
+	p.AllPasses = true
 	p.MaxRows = math.MaxInt32
-	stored, err := d.Querier.ListUserBestScores(ctx, p)
+	stored, err := d.Querier.ListUserPPScores(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	var best []sqlc.Score
-	for _, sc := range stored {
-		if sc = d.apply(sc); sc.Status == scoreBest {
-			best = append(best, sc)
-		}
+	for i, sc := range stored {
+		stored[i] = d.apply(sc)
 	}
-	d.mu.Lock()
-	var promoted []int64
-	for id, st := range d.status {
-		if st == scoreBest {
-			promoted = append(promoted, id)
-		}
+	return preservedScores(stored, limit), nil
+}
+
+// preservedScores mirrors ListUserPPScores after applying dry-run updates.
+// A play winning both comparisons counts once. Ties retain the earlier play.
+func preservedScores(scores []sqlc.Score, limit int32) []sqlc.Score {
+	type group struct {
+		md5    string
+		modSet mods.Mods
 	}
-	d.mu.Unlock()
-	for _, id := range promoted {
-		sc, err := d.GetScore(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if sc.UserID != p.UserID || sc.Mode != p.Mode || slices.ContainsFunc(best, func(b sqlc.Score) bool { return b.ID == id }) {
+	type winners struct{ pp, score *sqlc.Score }
+	byGroup := make(map[group]winners)
+	for i := range scores {
+		s := &scores[i]
+		if !s.PpCalculated {
 			continue
 		}
-		bm, err := d.GetBeatmapByMD5(ctx, sc.MapMd5)
-		if err != nil {
-			return nil, err
+		m := mods.Mods(uint32(s.Mods))
+		if m.Has(mods.NC) {
+			m |= mods.DT
 		}
-		if awardsRankedScore(bm.Status) {
-			best = append(best, d.apply(sc))
+		if m.Has(mods.PF) {
+			m |= mods.SD
+		}
+		k := group{s.MapMd5, m}
+		w := byGroup[k]
+		if w.pp == nil || s.Pp > w.pp.Pp || s.Pp == w.pp.Pp && s.ID < w.pp.ID {
+			w.pp = s
+		}
+		if w.score == nil || s.Score > w.score.Score || s.Score == w.score.Score && s.ID < w.score.ID {
+			w.score = s
+		}
+		byGroup[k] = w
+	}
+	var out []sqlc.Score
+	for _, w := range byGroup {
+		out = append(out, *w.pp)
+		if w.score != w.pp {
+			out = append(out, *w.score)
 		}
 	}
-	slices.SortStableFunc(best, func(a, b sqlc.Score) int { return cmp.Compare(b.Pp, a.Pp) })
-	return best[:min(len(best), int(limit))], nil
+	slices.SortFunc(out, func(a, b sqlc.Score) int {
+		return cmp.Or(cmp.Compare(b.Pp, a.Pp), cmp.Compare(a.ID, b.ID))
+	})
+	return out[:min(len(out), int(limit))]
 }

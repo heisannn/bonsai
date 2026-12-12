@@ -396,3 +396,71 @@ func TestSubmitScorePPImpersonatedMergesBanchoStats(t *testing.T) {
 		t.Fatal("rank was not looked up")
 	}
 }
+
+func TestVanillaLeaderboardAndPerformanceBests(t *testing.T) {
+	srv := newOSUFileServer(t)
+	h := newPPHarness(t, srv.URL)
+	bm, raw := addPPMap(t, h, 9800, "maps/osu/diffcalc-test.osu", 0)
+	srv.serve(bm.ID, raw)
+
+	low := scoreSubmission{md5: bm.Md5, score: 900000, hits: "90:20:10:0:0:4", combo: 40, grade: "A"}
+	first := submitPP(t, h, low)
+	best := submitPP(t, h, scoreSubmission{md5: bm.Md5, score: 300000, hits: "120:4:0:0:0:0", combo: 160})
+	if best.Status != scoreSubmitted || best.Pp <= first.Pp {
+		t.Fatalf("expected lower score with higher pp, got %+v after %+v", best, first)
+	}
+	wantAcc, wantPP := weightedAccPP([]sqlc.Score{best, first})
+	check := func(ranked int64) {
+		t.Helper()
+		st := h.db.stats[[2]int32{1001, 0}]
+		if st.Pp != wantPP || st.Accuracy != wantAcc || st.RankedScore != ranked || st.ACount != 1 || st.SCount != 0 {
+			t.Fatalf("stats %+v, want %dpp, accuracy %v, ranked score %d and one A", st, wantPP, wantAcc, ranked)
+		}
+	}
+	check(first.Score)
+	low.score = 950000
+	last := submitPP(t, h, low)
+	if last.Status != scoreBest || last.Pp >= best.Pp {
+		t.Fatalf("expected new leaderboard best with lower pp, got %+v", last)
+	}
+	check(last.Score)
+	for _, dry := range []bool{true, false} {
+		if r := recalc(t, h, RecalcOptions{DryRun: dry}); r.StatsUpdated != 0 || r.BestStatusUpdated != 0 {
+			t.Fatalf("dry run %v changed bests: %+v", dry, r)
+		}
+		check(last.Score)
+	}
+}
+
+func TestPreservedScoreBonus(t *testing.T) {
+	score := func(id int64, m ppmods.Mods, points int64, pp float64) sqlc.Score {
+		return sqlc.Score{ID: id, MapMd5: "a", Mods: int32(m), Score: points, Pp: pp, PpCalculated: true, Accuracy: 99}
+	}
+	other := score(8, 0, 100, 50)
+	other.MapMd5, other.Accuracy = "b", 90
+	missing := score(9, 0, 999, 0)
+	missing.PpCalculated = false
+	rows := []sqlc.Score{
+		score(1, 0, 900, 190), score(2, 0, 800, 200), score(3, 0, 700, 180),
+		score(4, ppmods.HD, 800, 160), score(5, ppmods.HD, 800, 160),
+		score(6, ppmods.NC, 700, 140), score(7, ppmods.NC|ppmods.DT, 600, 130),
+		other, missing, score(10, ppmods.PF, 50, 0), score(11, ppmods.PF|ppmods.SD, 40, 0),
+	}
+	slices.Reverse(rows)
+	got := preservedScores(rows, 1000)
+	var ids []int64
+	for _, s := range got {
+		ids = append(ids, s.ID)
+	}
+	if !slices.Equal(ids, []int64{2, 1, 4, 6, 8, 10}) {
+		t.Fatalf("preserved IDs %v", ids)
+	}
+	acc, pp := weightedAccPP(got)
+	want := int32(math.Round(200 + 50*0.95 + (1250.0/3)*(1-math.Pow(0.995, 6))))
+	if pp != want || math.Abs(acc-(99+90*0.95)/1.95) > 1e-9 {
+		t.Fatalf("pp %d, want %d, accuracy %v", pp, want, acc)
+	}
+	if limited := preservedScores(rows, 3); len(limited) != 3 || limited[2].ID != 4 {
+		t.Fatalf("limit applied before preservation: %+v", limited)
+	}
+}

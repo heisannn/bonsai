@@ -283,13 +283,13 @@ type scoreFields struct {
 	mods                                 int32
 	n300, n100, n50, nmiss, nkatu, ngeki int32
 	grade                                string
-	perfect, passed                      bool
+	perfect, passed, ppCalculated        bool
 	playedAt                             time.Time
 }
 
 func localFields(sc sqlc.Score) scoreFields {
 	return scoreFields{
-		id: sc.ID, userID: sc.UserID, mode: sc.Mode, score: sc.Score, pp: sc.Pp, accuracyPercent: sc.Accuracy,
+		id: sc.ID, userID: sc.UserID, mode: sc.Mode, score: sc.Score, pp: sc.Pp, ppCalculated: sc.PpCalculated, accuracyPercent: sc.Accuracy,
 		maxCombo: sc.MaxCombo, mods: sc.Mods, n300: sc.N300, n100: sc.N100, n50: sc.N50, nmiss: sc.Nmiss,
 		nkatu: sc.Nkatu, ngeki: sc.Ngeki, grade: sc.Grade, perfect: sc.Perfect, passed: sc.Passed, playedAt: sc.PlayedAt,
 	}
@@ -326,7 +326,7 @@ func scoreJSON(f scoreFields, beatmapID int32) api.Score {
 		HasReplay:        false,
 		Statistics:       stats,
 	}
-	if f.pp > 0 {
+	if f.ppCalculated || f.pp > 0 {
 		pp := f.pp
 		out.Pp = &pp
 	}

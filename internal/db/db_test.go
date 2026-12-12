@@ -278,8 +278,8 @@ func TestWebAPIQueries(t *testing.T) {
 	}
 
 	for _, s := range []sqlc.CreateScoreParams{
-		{MapMd5: md5, UserID: local.ID, Mode: 0, Score: 1000, Pp: 10, Grade: "A", Passed: true, Status: 2},
-		{MapMd5: md5, UserID: imp.ID, Mode: 0, Score: 5000, Pp: 50, Grade: "S", Passed: true, Status: 2},
+		{MapMd5: md5, UserID: local.ID, Mode: 0, Score: 1000, Pp: 10, PpCalculated: true, Grade: "A", Passed: true, Status: 2},
+		{MapMd5: md5, UserID: imp.ID, Mode: 0, Score: 5000, Pp: 50, PpCalculated: true, Grade: "S", Passed: true, Status: 2},
 	} {
 		if _, err := q.CreateScore(ctx, s); err != nil {
 			t.Fatal(err)
@@ -295,7 +295,24 @@ func TestWebAPIQueries(t *testing.T) {
 	if r, err := q.GetWebScoreRank(ctx, sqlc.GetWebScoreRankParams{MapMd5: md5, Mode: 0, Score: 1000}); err != nil || r != 1 {
 		t.Fatalf("GetWebScoreRank = %d, %v", r, err)
 	}
-	if best, err := q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{UserID: local.ID, Mode: 0, MaxRows: 10}); err != nil || len(best) != 1 {
+	// NM has separate score and pp winners. The lower NM play should not
+	// displace the score winner at the limit, and HD adds a third record.
+	for _, play := range []sqlc.CreateScoreParams{
+		{Score: 900, Pp: 30, PpCalculated: true},
+		{Score: 800, Pp: 25, PpCalculated: true},
+		{Score: 700, Pp: 20, PpCalculated: true, Mods: 8},
+		{Score: 1100},
+	} {
+		play.MapMd5, play.UserID, play.Passed, play.Status = md5, local.ID, true, 1
+		if _, err := q.CreateScore(ctx, play); err != nil {
+			t.Fatal(err)
+		}
+	}
+	preserved, err := q.ListUserPPScores(ctx, sqlc.ListUserPPScoresParams{UserID: local.ID, MaxRows: 3})
+	if err != nil || len(preserved) != 3 || preserved[0].Pp != 30 || preserved[1].Pp != 20 || preserved[2].Pp != 10 {
+		t.Fatalf("preserved scores = %+v, %v", preserved, err)
+	}
+	if best, err := q.ListUserBestScoresWithMaps(ctx, sqlc.ListUserBestScoresWithMapsParams{UserID: local.ID, Mode: 0, MaxRows: 10}); err != nil || len(best) != 1 || best[0].Score.Pp != 30 {
 		t.Fatalf("ListUserBestScoresWithMaps = %+v, %v", best, err)
 	}
 

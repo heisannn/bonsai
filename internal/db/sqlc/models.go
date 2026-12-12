@@ -164,6 +164,7 @@ type Score struct {
 	ClientFlags    int32
 	PlayedAt       time.Time
 	OnlineChecksum string
+	PpCalculated   bool
 }
 
 type User struct {

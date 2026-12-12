@@ -277,8 +277,9 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 	}
 	acc := sub.accuracy()
 	var pp float64
+	var calculated bool
 	if sub.passed && hasLeaderboard(bm.Status) {
-		pp = s.performance(ctx, bm, sub)
+		pp, calculated = s.performance(ctx, bm, sub)
 	}
 
 	statsBefore, err := s.q.GetUserStats(ctx, sqlc.GetUserStatsParams{UserID: user.ID, Mode: sub.mode})
@@ -323,7 +324,7 @@ func (s *Server) SubmitScore(c *echo.Context, _ osuapi.SubmitScoreParams) error 
 		}
 	}
 	sc, err := s.q.CreateScore(ctx, sqlc.CreateScoreParams{
-		MapMd5: bm.Md5, UserID: user.ID, Mode: sub.mode, Score: sub.score, Pp: pp, Accuracy: acc,
+		MapMd5: bm.Md5, UserID: user.ID, Mode: sub.mode, Score: sub.score, Pp: pp, PpCalculated: calculated, Accuracy: acc,
 		MaxCombo: sub.maxCombo, Mods: sub.mods, N300: sub.n300, N100: sub.n100, N50: sub.n50,
 		Nmiss: sub.nmiss, Nkatu: sub.nkatu, Ngeki: sub.ngeki, Grade: sub.grade, Perfect: sub.perfect,
 		Passed: sub.passed, Status: status, ClientFlags: sub.clientFlags, OnlineChecksum: sub.checksum,
@@ -505,12 +506,12 @@ func (s *Server) loadBeatmap(ctx context.Context, bm sqlc.Beatmap) (*beatmap.Bea
 	return ppcalc.ParseBeatmap(raw)
 }
 
-func (s *Server) performance(ctx context.Context, bm sqlc.Beatmap, sub submission) float64 {
+func (s *Server) performance(ctx context.Context, bm sqlc.Beatmap, sub submission) (float64, bool) {
 	pp, err := scorePP(sub.ppScore(), func() (*beatmap.Beatmap, error) { return s.loadBeatmap(ctx, bm) })
 	if err != nil {
 		s.logger.Warn("pp: score not calculated", "beatmap_id", bm.ID, "md5", bm.Md5, "mode", sub.modeVN, "err", err)
 	}
-	return pp
+	return pp, err == nil && scoring.RankedMods(sub.mods)
 }
 
 func (s *Server) globalRank(c *echo.Context, user sqlc.User, st sqlc.UserStat) (int32, error) {
@@ -569,6 +570,8 @@ func (s *Server) updateStats(c *echo.Context, user sqlc.User, st sqlc.UserStat, 
 		if hasPrev {
 			adjustGradeCount(&st, prev.Grade, -1)
 		}
+	}
+	if sc.Passed && awardsRankedScore(bm.Status) {
 		if err := s.rankedStats(ctx, user, &st); err != nil {
 			return st, err
 		}
@@ -592,11 +595,11 @@ func (s *Server) rankedStats(ctx context.Context, user sqlc.User, st *sqlc.UserS
 			return err
 		}
 	}
-	best, err := s.q.ListUserBestScores(ctx, sqlc.ListUserBestScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 1000})
+	scores, err := s.q.ListUserPPScores(ctx, sqlc.ListUserPPScoresParams{UserID: st.UserID, Mode: st.Mode, MaxRows: 1000})
 	if err != nil {
 		return err
 	}
-	st.Accuracy, st.Pp = weightedAccPP(best)
+	st.Accuracy, st.Pp = weightedAccPP(scores)
 	return nil
 }
 
@@ -638,21 +641,26 @@ func adjustGradeCount(st *sqlc.UserStat, grade string, delta int32) {
 	}
 }
 
-// weightedAccPP computes osu!'s weighted accuracy and pp (including bonus pp)
-// over best scores sorted by pp descending.
-func weightedAccPP(best []sqlc.Score) (float64, int32) {
-	if len(best) == 0 {
+// All preserved scores count towards bonus pp. Only the highest pp on
+// each beatmap contributes to weighted accuracy and performance.
+func weightedAccPP(scores []sqlc.Score) (float64, int32) {
+	if len(scores) == 0 {
 		return 0, 0
 	}
+	seen := make(map[string]bool, len(scores))
 	var acc, pp float64
-	for i, sc := range best {
-		w := math.Pow(0.95, float64(i))
+	for _, sc := range scores {
+		if seen[sc.MapMd5] {
+			continue
+		}
+		w := math.Pow(0.95, float64(len(seen)))
+		seen[sc.MapMd5] = true
 		acc += sc.Accuracy * w
 		pp += sc.Pp * w
 	}
-	n := float64(len(best))
+	n := float64(len(seen))
 	acc *= 1 / (20 * (1 - math.Pow(0.95, n)))
-	pp += impersonate.BonusPP(int64(len(best)))
+	pp += impersonate.BonusPP(int64(len(scores)))
 	return acc, int32(math.Round(pp))
 }
 

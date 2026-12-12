@@ -104,14 +104,16 @@ type Querier interface {
 	// Passing scores on leaderboard maps, grouped by map for pp recalculation.
 	ListScoresForRecalc(ctx context.Context, arg ListScoresForRecalcParams) ([]ListScoresForRecalcRow, error)
 	ListUnreadDirectMessages(ctx context.Context, toID int32) ([]ListUnreadDirectMessagesRow, error)
-	ListUserBestScores(ctx context.Context, arg ListUserBestScoresParams) ([]Score, error)
-	// Like ListUserBestScores, so a map whose set row is missing still counts;
-	// callers load sets with ListBeatmapsetsByIDs.
+	// Select the highest pp per map before paginating the profile.
 	ListUserBestScoresWithMaps(ctx context.Context, arg ListUserBestScoresWithMapsParams) ([]ListUserBestScoresWithMapsRow, error)
 	ListUserFavouriteBeatmapsets(ctx context.Context, arg ListUserFavouriteBeatmapsetsParams) ([]ListUserFavouriteBeatmapsetsRow, error)
 	// Best scores that no unrestricted local user beats on a leaderboard map; ties
 	// go to the earlier (smaller id) score. Impersonation users are excluded.
 	ListUserFirstPlaceScores(ctx context.Context, arg ListUserFirstPlaceScoresParams) ([]ListUserFirstPlaceScoresRow, error)
+	// Stable scores use the same total and legacy score. Preserve each mod
+	// group's pp and score winners before limiting the pool for bonus pp.
+	// Dry runs need every pass to simulate pp changes before choosing winners.
+	ListUserPPScores(ctx context.Context, arg ListUserPPScoresParams) ([]Score, error)
 	ListUserRecentScores(ctx context.Context, arg ListUserRecentScoresParams) ([]ListUserRecentScoresRow, error)
 	ListUserStats(ctx context.Context, userID int32) ([]UserStat, error)
 	ListUserStatsForRecalc(ctx context.Context, arg ListUserStatsForRecalcParams) ([]ListUserStatsForRecalcRow, error)

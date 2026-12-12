@@ -4,11 +4,11 @@
 INSERT INTO scores (
     map_md5, user_id, mode, score, pp, accuracy, max_combo, mods,
     n300, n100, n50, nmiss, nkatu, ngeki, grade, perfect, passed, status, client_flags,
-    online_checksum
+    online_checksum, pp_calculated
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-    $20
+    $20, $21
 )
 RETURNING *;
 
@@ -88,14 +88,26 @@ WHERE o.map_md5 = @map_md5 AND o.mode = @mode AND o.status = 2 AND (u.privileges
   AND u.bancho_user_id IS NULL
   AND CASE WHEN @order_by_pp::bool THEN o.pp > @pp::double precision ELSE o.score > @score::bigint END;
 
--- name: ListUserBestScores :many
-SELECT scores.* FROM scores
-JOIN beatmaps ON beatmaps.md5 = scores.map_md5
-WHERE scores.user_id = $1
-  AND scores.mode = $2
-  AND scores.status = 2
-  AND beatmaps.status IN (2, 3)
-ORDER BY scores.pp DESC
+-- name: ListUserPPScores :many
+-- Stable scores use the same total and legacy score. Preserve each mod
+-- group's pp and score winners before limiting the pool for bonus pp.
+-- Dry runs need every pass to simulate pp changes before choosing winners.
+WITH candidates AS (
+    SELECT s.id, s.map_md5, s.pp, s.score,
+           -- NC implies DT and PF implies SD in stable mod bitmasks.
+           s.mods | ((s.mods & 512) >> 3) | ((s.mods & 16384) >> 9) AS mod_set
+    FROM scores s JOIN beatmaps b ON b.md5 = s.map_md5
+    WHERE s.user_id = @user_id AND s.mode = @mode AND s.passed
+      AND b.status IN (2, 3) AND (s.pp_calculated OR @all_passes::bool)
+), ranked AS (
+    SELECT id,
+           row_number() OVER (PARTITION BY map_md5, mod_set ORDER BY pp DESC, id) AS pp_rank,
+           row_number() OVER (PARTITION BY map_md5, mod_set ORDER BY score DESC, id) AS score_rank
+    FROM candidates
+)
+SELECT scores.* FROM ranked JOIN scores ON scores.id = ranked.id
+WHERE @all_passes::bool OR ranked.pp_rank = 1 OR ranked.score_rank = 1
+ORDER BY scores.pp DESC, scores.id
 LIMIT @max_rows;
 
 -- name: ListScoresForRecalc :many
@@ -110,7 +122,7 @@ WHERE scores.passed
 ORDER BY scores.map_md5, scores.id;
 
 -- name: UpdateScorePP :exec
-UPDATE scores SET pp = $2 WHERE id = $1;
+UPDATE scores SET pp = $2, pp_calculated = $3 WHERE id = $1;
 
 -- name: ListScoresForBestRecalc :many
 -- Passing scores on leaderboard maps in pp-ordered modes (relax, autopilot),
@@ -125,16 +137,18 @@ WHERE scores.passed
 ORDER BY scores.user_id, scores.map_md5, scores.mode, scores.id;
 
 -- name: ListUserBestScoresWithMaps :many
--- Like ListUserBestScores, so a map whose set row is missing still counts;
--- callers load sets with ListBeatmapsetsByIDs.
+-- Select the highest pp per map before paginating the profile.
+WITH best AS (
+    SELECT DISTINCT ON (s.map_md5) s.id
+    FROM scores s
+    WHERE s.user_id = @user_id AND s.mode = @mode AND s.passed AND s.pp_calculated
+    ORDER BY s.map_md5, s.pp DESC, s.id
+)
 SELECT sqlc.embed(scores), sqlc.embed(beatmaps)
-FROM scores
+FROM best JOIN scores ON scores.id = best.id
 JOIN beatmaps ON beatmaps.md5 = scores.map_md5
-WHERE scores.user_id = @user_id
-  AND scores.mode = @mode
-  AND scores.status = 2
-  AND beatmaps.status IN (2, 3)
-ORDER BY scores.pp DESC, scores.id DESC
+WHERE beatmaps.status IN (2, 3)
+ORDER BY scores.pp DESC, scores.id
 LIMIT @max_rows OFFSET @row_offset;
 
 -- name: ListUserRecentScores :many

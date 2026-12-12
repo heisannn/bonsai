@@ -130,7 +130,7 @@ func TestSubmitScoreImpersonatedWithoutPPKeepsBanchoStats(t *testing.T) {
 
 func TestSubmitScoreImpersonatedMergesLocalTopPlay(t *testing.T) {
 	h, fake := impersonationHarness(t)
-	h.db.scores = []sqlc.Score{{ID: 99, MapMd5: rankedMD5, UserID: heartzID, Mode: 0, Score: 1, Pp: 600, Accuracy: 100, Status: 2, Grade: "X"}}
+	h.db.scores = []sqlc.Score{{ID: 99, MapMd5: rankedMD5, UserID: heartzID, Mode: 0, Score: 1, Pp: 600, PpCalculated: true, Accuracy: 100, Passed: true, Status: scoreSubmitted, Grade: "X"}}
 
 	rec := h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "bancho_Heartz", grade: "S", passed: "True",
 		replay: bytes.Repeat([]byte{1}, 64)}))
@@ -256,7 +256,7 @@ func TestSubmitScorePseudoBanchoRank(t *testing.T) {
 			u.UseBanchoRank = enabled
 			h.db.users[1001] = u
 			h.db.maps = append(h.db.maps, sqlc.Beatmap{ID: 3, SetID: 39804, Md5: rankedMD5, Filename: "ranked.osu", Version: "Ranked", Status: 2})
-			h.db.scores = []sqlc.Score{{ID: 99, MapMd5: rankedMD5, UserID: 1001, Mode: 0, Score: 1, Pp: 15000, Accuracy: 100, Status: 2, Grade: "X"}}
+			h.db.scores = []sqlc.Score{{ID: 99, MapMd5: rankedMD5, UserID: 1001, Mode: 0, Score: 1, Pp: 15000, PpCalculated: true, Passed: true, Accuracy: 100, Status: 2, Grade: "X"}}
 			h.db.stats[[2]int32{1001, 0}] = sqlc.UserStat{UserID: 1001, Mode: 0, Pp: 15000, Accuracy: 100, Plays: 1}
 
 			rec := h.do(submitRequest(t, scoreSubmission{md5: mapMD5, user: "cookiezi", grade: "S", passed: "True",

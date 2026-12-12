@@ -129,7 +129,7 @@ func (f *fakeDB) ListBanchoBestScores(_ context.Context, p sqlc.ListBanchoBestSc
 	return out, nil
 }
 
-func (f *fakeDB) ListUserBestScores(_ context.Context, p sqlc.ListUserBestScoresParams) ([]sqlc.Score, error) {
+func (f *fakeDB) ListUserPPScores(_ context.Context, p sqlc.ListUserPPScoresParams) ([]sqlc.Score, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []sqlc.Score
@@ -361,11 +361,11 @@ func TestBonusPP(t *testing.T) {
 	if got := impersonate.BonusPP(-5); got != 0 {
 		t.Fatalf("BonusPP(-5) = %v, want 0", got)
 	}
-	want50 := 416.6667 * (1 - math.Pow(0.995, 50))
+	want50 := (1250.0 / 3) * (1 - math.Pow(0.995, 50))
 	if got := impersonate.BonusPP(50); math.Abs(got-want50) > 1e-9 {
 		t.Fatalf("BonusPP(50) = %v, want %v", got, want50)
 	}
-	wantCap := 416.6667 * (1 - math.Pow(0.995, 1000))
+	wantCap := (1250.0 / 3) * (1 - math.Pow(0.995, 1000))
 	if got := impersonate.BonusPP(1000); math.Abs(got-wantCap) > 1e-9 {
 		t.Fatalf("BonusPP(1000) = %v, want %v", got, wantCap)
 	}
