@@ -177,3 +177,38 @@ func TestServiceGraphsAreComplete(t *testing.T) {
 		})
 	}
 }
+
+func TestHealthcheck(t *testing.T) {
+	t.Run("healthy", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/healthz" {
+				http.NotFound(w, r)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		addr := srv.Listener.Addr().String()
+		if err := app.Healthcheck(context.Background(), addr); err != nil {
+			t.Fatalf("Healthcheck(%q) failed: %v", addr, err)
+		}
+	})
+
+	t.Run("unhealthy status", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+
+		if err := app.Healthcheck(context.Background(), srv.Listener.Addr().String()); err == nil {
+			t.Fatal("Healthcheck succeeded on 503")
+		}
+	})
+
+	t.Run("invalid addr", func(t *testing.T) {
+		if err := app.Healthcheck(context.Background(), "not-a-host-port"); err == nil {
+			t.Fatal("Healthcheck succeeded on invalid LISTEN_ADDR")
+		}
+	})
+}
