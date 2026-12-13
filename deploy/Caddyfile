@@ -11,56 +11,7 @@
 	admin off
 }
 
-(proxy) {
-	reverse_proxy {args[0]} {
-		header_up Host {http.request.host}
-		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-For {remote_host}
-		# Strip Expect so upstream Go net/http does not emit a second 100 Continue
-		# on top of Caddy's own (which leaks connections in osu! stable on POST).
-		header_up -Expect
-	}
-}
-
-(routes) {
-	@bancho host c.{$DOMAIN:localhost} ce.{$DOMAIN:localhost} c4.{$DOMAIN:localhost} c5.{$DOMAIN:localhost} c6.{$DOMAIN:localhost} c.ppy.sh ce.ppy.sh c4.ppy.sh c5.ppy.sh c6.ppy.sh
-	handle @bancho {
-		# /internal/* is bancho's state feed for api.*, reached over the
-		# compose network only.
-		@bancho_internal path /internal/*
-		respond @bancho_internal 404
-		import proxy bancho:8080
-	}
-
-	@osu host osu.{$DOMAIN:localhost} osu.ppy.sh
-	handle @osu {
-		import proxy osu:8080
-	}
-
-	@beatmaps host b.{$DOMAIN:localhost} b.ppy.sh
-	handle @beatmaps {
-		import proxy beatmaps:8080
-	}
-
-	@avatars host a.{$DOMAIN:localhost} a.ppy.sh
-	handle @avatars {
-		import proxy avatars:8080
-	}
-
-	@assets host assets.{$DOMAIN:localhost} assets.ppy.sh
-	handle @assets {
-		import proxy assets:8080
-	}
-
-	@api host api.{$DOMAIN:localhost}
-	handle @api {
-		import proxy api:8080
-	}
-
-	handle {
-		respond "unknown host" 404
-	}
-}
+import Caddyfile.routes
 
 :80 {
 	import routes

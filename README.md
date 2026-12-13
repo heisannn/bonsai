@@ -44,7 +44,7 @@ Go で実装する osu! stable 向けプライベートサーバーです。
 
 ## 必要環境
 
-[Nix](https://nixos.org/) と [devenv](https://devenv.sh/) をインストールし、リポジトリのルートで開発シェルを起動します。Go 1.27.4、Node.js、pnpm、Redocly CLI、[hk](https://hk.jdx.dev/) が使えます。
+[Nix](https://nixos.org/) と [devenv](https://devenv.sh/) をインストールし、リポジトリのルートで開発シェルを起動します。Go 1.27.4、PostgreSQL 19、Redis、Caddy、Node.js、pnpm、Redocly CLI、[hk](https://hk.jdx.dev/) が使えます。
 
 ```bash
 devenv shell
@@ -55,6 +55,23 @@ hk install
 `hk install` は初回のみ実行します。Git フックも開発シェル内のツールを使うため、コミットとプッシュはシェル内で行ってください。Redocly CLI は初回実行時に pnpm が取得します。
 
 ## 起動
+
+### devenv で起動する場合（Docker 不要）
+
+PostgreSQL・Redis・各 Go サービス（`bancho` / `osu` / `beatmaps` / `avatars` / `assets` / `api`）・Caddy リバースプロキシ・Web フロントエンドをまとめて起動できます。Go サービスは `cmd/`・`internal/`・`db/` 配下の `.go` / `.sql` を変更すると自動で再起動し、ログは既定で `text` 形式になります。
+
+```bash
+devenv up
+```
+
+初回は DB 初期化やコンパイルに時間がかかるためフォアグラウンドでの `devenv up` を推奨します。2 回目以降はバックグラウンド起動（`devenv up -d` / 待機は `devenv processes wait`）、停止は `devenv down`（または `devenv processes down`）、状態・ログ確認は `devenv processes list` / `devenv processes logs <名前>` が使えます。特定のサービスだけ起動したい場合は `devenv up api` のように指定できます（依存サービスも自動で起動します）。
+
+- PostgreSQL と Redis のデータおよび `DATA_DIR` は `.devenv/state/` に保存されます（PostgreSQL は 19、Redis は nixpkgs 側の 8 系を使用します。Docker 側は Redis 7 です）。
+- 起動後に開いた `devenv shell` 内では `DATABASE_URL`・`DATA_DIR` が自動設定されるため、`psql "$DATABASE_URL"` や `recalc -dry-run` をそのまま実行できます（`.env` に `DATABASE_URL` 等を書くとそちらが優先されるため、Docker 向け設定との併用に注意してください）。
+- `deploy/.tls/server.pem` と `deploy/.tls/server-key.pem` が存在し `DOMAIN` が `bonsai.test`（未設定時の既定）の場合、Caddy は HTTP（既定 `127.0.0.1:8080`）と HTTPS（既定 `127.0.0.1:8443`、`*.bonsai.test`）の両方を待ち受けます。証明書がない場合は HTTP（`http://*.localhost:8080`）のみで起動します。
+- macOS で `deploy/local-cert.sh` と `deploy/local-ports.sh`（80→8080 / 443→8443 転送）を使って osu! stable から接続する場合は、ポートの自動ずらしを防ぐため `devenv up --strict-ports` で起動し、`make client-local` を実行してください（Docker 側のプロキシとは併用しないでください）。
+
+### Docker で起動する場合
 
 ```bash
 docker compose up --build

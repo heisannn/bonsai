@@ -185,6 +185,7 @@ services:
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/Caddyfile.routes:/etc/caddy/Caddyfile.routes:ro
     depends_on:
       - bancho
       - osu
